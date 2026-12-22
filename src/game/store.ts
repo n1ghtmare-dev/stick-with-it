@@ -59,6 +59,9 @@ export function persist() {
   cloudTimer = window.setTimeout(() => cloudSave(s), 1500);
 }
 
+/** What the owner's statistics know about a player: finished levels as bits, stars, drops, jumps, pops. */
+export const progress = () => [save.lv.reduce((m, l, i) => m | ((l[0] & 1) << i), 0), totalStars(), save.drops, save.stat.launch, save.stat.deaths];
+
 export const today = () => { const d = new Date(); return Math.floor((d.getTime() - d.getTimezoneOffset() * 60000) / 86400000); };
 export const bits = (m: number) => (m & 1) + ((m >> 1) & 1) + ((m >> 2) & 1);
 export const starsOf = (i: number) => bits(save.lv[i]?.[0] ?? 0);

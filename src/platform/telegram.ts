@@ -66,8 +66,8 @@ export const startParam = (): string => app?.initDataUnsafe?.start_param ?? '';
 export const appLink = (start: string) => `https://t.me/${BOT}?startapp=${start}`;
 
 /** Lets the server count the visit and its source, even if the player never opens a duel. */
-export function reportVisit() {
-  if (initData()) fetch('/api/stick/visit', { method: 'POST', headers: { Authorization: `tma ${initData()}` } }).catch(() => {});
+export function reportVisit(pr: number[], open = false) {
+  if (initData()) fetch('/api/stick/visit', { method: 'POST', keepalive: true, headers: { Authorization: `tma ${initData()}` }, body: JSON.stringify({ plat: String(app?.platform ?? ''), open, pr }) }).catch(() => {});
 }
 
 export const canStory = () => !!app?.isVersionAtLeast?.('7.8') && /android|ios/.test(app.platform);

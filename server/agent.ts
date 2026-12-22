@@ -23,7 +23,7 @@ const bot = new Bot(env.BOT_TOKEN!, {
   touch: (id, name, lang, src) => void post({ op: 'touch', id, name, lang, src }, 6),
   stats: () => post({ op: 'stats' }, 2) as Promise<Stats | null>,
   admin: () => admin,
-  setAdmin: (id) => { admin = id; writeFileSync(stateFile, JSON.stringify({ admin })); },
+  setAdmin: (id) => { admin = id; writeFileSync(stateFile, JSON.stringify({ admin })); void post({ op: 'admin', id }, 6); },
 }, env.ADMIN_CLAIM ?? '');
 
 interface Call { n: number; to: string; from: string; code: string; waiting: boolean; ru: boolean }
@@ -53,5 +53,7 @@ async function link() {
   }
 }
 
+// The game server learns the owner from here, so the dashboard opens for one Telegram account only.
+if (admin) void post({ op: 'admin', id: admin }, 6);
 void link();
 void bot.start();

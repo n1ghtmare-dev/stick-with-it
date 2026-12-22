@@ -26,7 +26,8 @@ const lean: Plugin = {
     order: 'post',
     handler(html, ctx) {
       for (const [name, a] of Object.entries(ctx.bundle ?? {})) {
-        if (!name.endsWith('.css') || a.type !== 'asset') continue;
+        // Each page takes only the styles it links to.
+        if (!name.endsWith('.css') || a.type !== 'asset' || !html.includes(name)) continue;
         const css = String(a.source).replaceAll('../fonts/', './fonts/');
         html = html.replace(/\s*<link rel="stylesheet"[^>]*>/, () => `\n  <style>${css}</style>`);
         delete ctx.bundle![name];
@@ -42,5 +43,5 @@ export default defineConfig({
   plugins: [lean],
   define: { __PACK__: JSON.stringify(`./pack.bin?v=${version}`) },
   server: { proxy: { '/api/stick': 'http://127.0.0.1:8017' } },
-  build: { target: 'es2022', assetsInlineLimit: 0, chunkSizeWarningLimit: 700, modulePreload: false },
+  build: { target: 'es2022', assetsInlineLimit: 0, chunkSizeWarningLimit: 700, modulePreload: false, rollupOptions: { input: { game: 'index.html', admin: 'admin.html' } } },
 });

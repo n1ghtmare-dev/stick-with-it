@@ -17,6 +17,7 @@ export const PROTOCOL = 2;
 export type ClientMsg = Relay
   | { t: 'hi'; v: number; init: string; guest: string; skin: string; hat: string; lang: 'ru' | 'en'; room?: string }
   | { t: 'create' } | { t: 'join'; code: string } | { t: 'leave' }
+  | { t: 'away'; on: boolean }
   | { t: 'look'; skin: string; hat: string }
   | { t: 'decline'; code: string; late: boolean }
   | { t: 'invite'; id: string } | { t: 'unfriend'; id: string }

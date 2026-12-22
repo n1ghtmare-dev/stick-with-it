@@ -19,8 +19,12 @@ Telegram ◄──long polling──► agent.ts (любая машина) ─�
 | `AGENT_KEY` | оба | общий секрет сервера и агента |
 | `PORT`, `DATA_DIR` | `main.ts` | порт и папка с базой `db.json` |
 | `API` | `agent.ts` | адрес сервера, например `https://example.com/api/stick` |
-| `ADMIN_CLAIM` | `agent.ts` | кто откроет `/start admin_<код>` первым, получит `/stats` |
+| `ADMIN_CLAIM` | `agent.ts` | кто откроет `/start admin_<код>` первым, станет владельцем и получит `/admin` |
 | `COVER`, `STATE` | `agent.ts` | картинка приветствия и файл состояния |
+
+## Админка
+
+`admin.html` открывается из бота командой `/admin`. Сервер отдаёт `/api/stick/admin` только владельцу: проверяет подпись Telegram и id. Расчёты лежат в `src/admin/stats.ts`, сбор данных в `store.ts`.
 
 ## Запуск
 

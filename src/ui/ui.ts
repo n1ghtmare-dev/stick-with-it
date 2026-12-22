@@ -8,10 +8,10 @@ import { Link } from '../net/link.ts';
 import { PROTOCOL } from '../net/protocol.ts';
 import type { BoardKind, BoardRow, Friend, Player, ServerMsg } from '../net/protocol.ts';
 import { LEVELS, PER_WORLD, WORLDS } from '../game/levels.ts';
-import { ACHS, checkAchievements, finishLevel, parOf, persist, save, starsOf, today, totalStars, unlocked } from '../game/store.ts';
+import { ACHS, checkAchievements, finishLevel, parOf, persist, progress, save, starsOf, today, totalStars, unlocked } from '../game/store.ts';
 import { postStory } from '../platform/story.ts';
 import type { Card } from '../platform/story.ts';
-import { appLink, askToWrite, canStory, guardClose, haptic, inTelegram, initData, setBack, setHaptics, share, userLang } from '../platform/telegram.ts';
+import { appLink, askToWrite, canStory, guardClose, haptic, inTelegram, initData, reportVisit, setBack, setHaptics, share, userLang } from '../platform/telegram.ts';
 import { BIOMES } from '../render/atlas.ts';
 import { HATS, SKINS } from '../render/blob.ts';
 import { CallCard } from './call.ts';
@@ -89,6 +89,8 @@ export class UI {
     });
     document.addEventListener('visibilitychange', () => {
       sound.suspend(document.hidden);
+      this.link.send({ t: 'away', on: document.hidden });
+      if (document.hidden) reportVisit(progress());
       if (document.hidden && this.g.mode !== 'menu' && this.g.mode !== 'duel' && !this.g.paused && !this.g.sim.won && !this.g.sim.dead) this.pause();
     });
     game.hooks = {
@@ -624,6 +626,7 @@ export class UI {
   private win(gems: number, launches: number, ms: number) {
     const i = this.g.level, par = parOf(i), mask = 1 | (gems >= 3 ? 2 : 0) | (launches <= par ? 4 : 0);
     const { reward, record } = finishLevel(i, mask, launches, Math.round(ms)), last = i === LEVELS.length - 1;
+    reportVisit(progress());
     const st = (on: number, label: string, k: number) => `<div class="${on ? 'yes' : 'no'}"><img src="${art('star')}" alt="" style="animation-delay:${0.25 + k * 0.2}s">${label}</div>`;
     this.show(`<div class="panel split"><h2>${last ? this.t('Ты держался до конца!', 'You stuck with it!') : this.t('Прилип!', 'Stuck it!')}</h2>
       <div class="stars">${st(1, this.t('финиш', 'finish'), 0)}${st(mask & 2, `${this.t('капли', 'drops')} ${gems}/3`, 1)}${st(mask & 4, `${this.t('прыжки', 'launches')} ${launches}/${par}`, 2)}</div>

@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 const MAX_AGE = 72 * 3600;
-export interface TgUser { id: number; first_name: string; last_name?: string; language_code?: string; /** Signed startapp parameter. */ start?: string }
+export interface TgUser { id: number; first_name: string; last_name?: string; language_code?: string; username?: string; /** Signed startapp parameter. */ start?: string }
 
 /** Validates Mini App initData: https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app */
 export function verifyInit(init: string, token: string, now = Date.now() / 1000): TgUser | null {

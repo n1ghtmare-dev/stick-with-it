@@ -6,7 +6,7 @@ import { cleanName, sourceOf, verifyInit } from './auth.ts';
 import type { Store } from './store.ts';
 
 export interface Conn { send(m: ServerMsg): void; close(): void }
-interface Client { conn: Conn; id: string; name: string; tg: boolean; skin: string; hat: string; room: Room | null }
+interface Client { conn: Conn; id: string; name: string; tg: boolean; skin: string; hat: string; room: Room | null; /** The app is minimised: time does not count. */ away?: boolean }
 interface Seat { p: Player; c: Client | null; again: boolean; dead: number; m: number; gone?: NodeJS.Timeout }
 interface Room { /** Friend invited by name; gets the challenge right inside the game. */ call?: string; code: string; seats: Seat[]; score: [number, number]; round: number; live: boolean; over: boolean; startAt: number; timer?: NodeJS.Timeout; at: number }
 export interface Deps {
@@ -24,14 +24,24 @@ export class Rooms {
   private rooms = new Map<string, Room>();
   private online = new Map<string, Set<Client>>();
   private asked = new Map<string, number>();
+  /** When each online player's time was last written down. */
+  private since = new Map<string, number>();
   private d: Deps;
 
   constructor(d: Deps) {
     this.d = d;
     setInterval(() => this.sweep(), 60000).unref();
   }
+  /** Moves the seconds since the last call into the player's total. */
+  private clock(id: string) {
+    const now = Date.now(), t = this.since.get(id), set = this.online.get(id);
+    if (t && set && [...set].some((c) => !c.away)) this.d.store.spend(id, Math.min(90, (now - t) / 1000));
+    this.since.set(id, now);
+  }
+  isOnline(id: string) { return this.online.has(id); }
   private sweep() {
     const now = Date.now();
+    for (const id of this.online.keys()) this.clock(id);
     for (const [k, r] of this.rooms) {
       if (r.live || now - r.at < 45 * 60000) continue;
       for (const s of r.seats) if (s.c) { s.c.room = null; s.c.conn.send({ t: 'err', e: 'gone' }); }
@@ -60,7 +70,7 @@ export class Rooms {
     const id = u ? String(u.id) : 'g' + guest, name = u ? cleanName(u.first_name) : (m.lang === 'ru' ? 'Гость ' : 'Guest ') + guest.slice(0, 3);
     const c: Client = { conn, id, name, tg: !!u, skin: ID.test(m.skin) ? m.skin : 'drop', hat: ID.test(m.hat) ? m.hat : '', room: null };
     if (u) this.d.store.touch(id, name, u.language_code ?? 'en', sourceOf(u.start));
-    if (!this.online.has(id)) this.online.set(id, new Set());
+    if (!this.online.has(id)) { this.online.set(id, new Set()); this.since.set(id, Date.now()); }
     this.online.get(id)!.add(c);
     conn.send({ t: 'me', id, name, tg: c.tg, friends: this.friends(id) });
     this.tellFriends(id);
@@ -84,6 +94,7 @@ export class Rooms {
       case 'join': this.join(c, String(m.code)); return;
       case 'leave': this.leave(c); return;
       case 'invite': this.invite(c, String(m.id)); return;
+      case 'away': this.clock(c.id); c.away = !!m.on; return;
       case 'look': if (ID.test(m.skin) && ID.test(m.hat)) { c.skin = m.skin; c.hat = m.hat; } return;
       case 'decline': {
         const q = this.rooms.get(String(m.code));
@@ -219,8 +230,9 @@ export class Rooms {
   /** Connection lost. The seat is kept for a while: phones nap while the chat picker is open. */
   private drop(c: Client) {
     const set = this.online.get(c.id);
+    this.clock(c.id);
     set?.delete(c);
-    if (set && !set.size) { this.online.delete(c.id); this.tellFriends(c.id); }
+    if (set && !set.size) { this.online.delete(c.id); this.since.delete(c.id); this.tellFriends(c.id); }
     const r = c.room, s = r?.seats.find((q) => q.c === c);
     if (!r || !s) return;
     s.c = null;

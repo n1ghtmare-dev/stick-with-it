@@ -97,6 +97,7 @@ async function handle(q: IncomingMessage, r: ServerResponse) {
     if (!isAgent(q)) return json(r, 403);
     if (!post) { agent?.end(); agent = r; return stream(r, () => { if (agent === r) agent = null; }); }
     const m = await body(q) as { op: string; id: string; name: string; lang: string; src: string; n: number; ok: boolean };
+    if (m.op === 'admin' && /^\d{1,16}$/.test(String(m.id))) store.setAdmin(String(m.id));
     if (m.op === 'touch') store.touch(String(m.id), String(m.name), String(m.lang), String(m.src));
     if (m.op === 'ack') pending.get(m.n)?.(!!m.ok);
     return json(r, 200, m.op === 'stats' ? store.stats() : {});
@@ -106,7 +107,15 @@ async function handle(q: IncomingMessage, r: ServerResponse) {
     const p = player(q);
     if (!p) return json(r, 403);
     store.touch(String(p.id), cleanName(p.first_name), p.language_code ?? 'en', sourceOf(p.start));
+    // Older pages send no body at all.
+    const m = await body(q).catch(() => null) as { plat?: unknown; open?: unknown; pr?: unknown } | null;
+    store.report(String(p.id), { ...(m ?? {}), un: p.username ?? '' });
     return json(r, 200);
+  }
+  if (path === '/admin' && !post) {
+    const p = player(q);
+    if (!p || !store.data.admin || String(p.id) !== store.data.admin) return json(r, 403);
+    return json(r, 200, store.admin((id) => rooms.isOnline(id)));
   }
   if (path === '/board' && !post) {
     const kind = u.searchParams.get('b') as BoardKind;

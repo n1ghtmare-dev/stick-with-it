@@ -46,6 +46,7 @@ export class Bot {
     ];
     await this.call('setMyCommands', { commands: cmd(false) });
     await this.call('setMyCommands', { commands: cmd(true), language_code: 'ru' });
+    if (this.api.admin()) await this.ownerMenu(this.api.admin());
     let offset = 0;
     for (;;) {
       const list = await this.call<{ update_id: number; message?: Msg }[]>('getUpdates', { offset, timeout: 50, allowed_updates: ['message'] });
@@ -68,8 +69,9 @@ export class Bot {
 
     if (isStart && this.claim && arg === `admin_${this.claim}` && (!admin || admin === id)) {
       this.api.setAdmin(id);
-      await this.send(id, 'Готово, ты админ. Команда /stats покажет, откуда приходят игроки.');
-    } else if (cmd === '/stats' && id === admin) await this.send(id, this.report(await this.api.stats()));
+      await this.ownerMenu(id);
+      await this.send(id, 'Готово, админка открывается только у тебя. Она всегда под рукой: команда /admin.', this.panel());
+    } else if ((cmd === '/stats' || cmd === '/admin') && id === admin) await this.send(id, this.report(await this.api.stats()), this.panel());
     else if (invite) {
       await this.send(id, ru
         ? '⚔️ <b>Тебя вызвали на дуэль!</b>\n\nОдна башня, двое липких и жижа снизу. Кто продержится дольше, тот и победил.'
@@ -121,6 +123,13 @@ export class Bot {
     return !!await this.send(to, text, [[{ text: ru ? '⚔️ В бой' : '⚔️ Fight', web_app: { url: `${GAME}?room=${code}` } }]]);
   }
 
+  private panel(): Button[][] { return [[{ text: '📊 Открыть админку', web_app: { url: `${GAME}admin.html` } }]]; }
+  /** Only the owner sees /admin in the command list. */
+  private ownerMenu(id: string) {
+    return this.call('setMyCommands', { scope: { type: 'chat', chat_id: Number(id) }, commands: [
+      { command: 'admin', description: 'Статистика по игрокам' }, { command: 'start', description: 'Играть' }, { command: 'duel', description: 'Дуэль с другом' }, { command: 'help', description: 'Как играть' },
+    ] });
+  }
   private report(s: Stats | null) {
     if (!s) return 'Игровой сервер сейчас не отвечает.';
     return [
