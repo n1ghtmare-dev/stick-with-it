@@ -2,24 +2,6 @@
 import { clamp, lerp } from '../core/math.ts';
 import type { Sim } from './sim.ts';
 
-export interface Bounds { x0: number; y0: number; x1: number; y1: number }
-
-/** Everything worth seeing in a level, moving parts included. */
-export function bounds(s: Sim, x: number, y: number): Bounds {
-  const b: Bounds = { x0: x, y0: y, x1: x, y1: y };
-  const add = (px: number, py: number, r: number) => { b.x0 = Math.min(b.x0, px - r); b.x1 = Math.max(b.x1, px + r); b.y0 = Math.min(b.y0, py - r); b.y1 = Math.max(b.y1, py + r); };
-  for (const o of s.bodies) {
-    // Long walls have a large radius: their own box is a much tighter fit.
-    const turning = o.spin || o.swing || Math.abs(o.ha) > 0.3, w = turning ? o.br : Math.max(-o.x0, o.x1), h = turning ? o.br : Math.max(-o.y0, o.y1);
-    for (const [mx, my] of [[0, 0], [o.move?.dx ?? 0, o.move?.dy ?? 0]]) { add(o.hx + mx - w, o.hy + my - h, 0); add(o.hx + mx + w, o.hy + my + h, 0); }
-  }
-  for (const p of s.picks) add(p.x, p.y, 40);
-  for (const p of s.portals) add(p.x, p.y, 60);
-  for (const c of s.cannons) add(c.x, c.y, 80);
-  if (s.goal) add(s.goal.x, s.goal.y, 90);
-  return b;
-}
-
 /** Seconds: popping out of the portal, and settling at the start. */
 export const POP = 0.8, LAND = 0.4;
 

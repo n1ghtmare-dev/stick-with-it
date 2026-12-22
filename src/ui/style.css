@@ -269,11 +269,11 @@ svg .f { fill: currentColor; stroke: none; }
 .flame small { display: block; font-size: 17px; color: #ffd9a0; margin-top: 3px; }
 @keyframes flicker { from { filter: drop-shadow(0 -2px 5px #ff8a1f) drop-shadow(0 -7px 12px #ff3d1f); } to { filter: drop-shadow(1px -4px 7px #ffb52e) drop-shadow(-1px -11px 17px #ff4a1f); } }
 
-/* ── opening flight and map ── */
+/* ── opening flight ── */
 .hud, .teach { transition: opacity .35s, transform .35s; }
-.cine .hud, .mapped .hud { opacity: 0; transform: translateY(-20px); }
-.cine .hud .btn, .mapped .hud .btn { pointer-events: none; }
-.cine .teach, .mapped .teach, .cine .skip, .mapped .skip { opacity: 0; }
+.cine .hud { opacity: 0; transform: translateY(-20px); }
+.cine .hud .btn { pointer-events: none; }
+.cine .teach, .cine .skip { opacity: 0; }
 .opening { position: absolute; left: 14px; right: 14px; bottom: calc(var(--bottom) + 15%); text-align: center; pointer-events: none !important; opacity: 0; text-shadow: 0 4px 0 rgba(0, 0, 0, .3), 0 8px 26px rgba(0, 0, 0, .45); }
 /* Gone before the flight, so nothing covers the map. */
 .cine .opening { animation: opening 1.55s ease-out .1s backwards; }

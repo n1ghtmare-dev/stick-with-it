@@ -14,7 +14,7 @@ import { buildLevel } from './levels.ts';
 import type { Player, Relay } from '../net/protocol.ts';
 import { DuelSim, INK_COST } from './duel.ts';
 import type { DuelEvent } from './duel.ts';
-import { Intro, LAND, POP, bounds } from './intro.ts';
+import { Intro, LAND, POP } from './intro.ts';
 import { R, STEP, Sim, laserOn } from './sim.ts';
 import type { Body, SimEvent, Snapshot } from './sim.ts';
 import { persist, save } from './store.ts';
@@ -27,7 +27,7 @@ export interface Hooks {
   win(gems: number, launches: number, ms: number): void;
   climbEnd(metres: number, gems: number): void;
   toast(ru: string, en: string): void;
-  /** The opening flight or the map view has begun or ended. */
+  /** The opening flight has begun or ended. */
   scene(): void;
   crystal(count: number): void;
   /** Duel traffic to the rival. */
@@ -55,8 +55,6 @@ export class Game {
   daily = false;
   /** Opening flight of a level, if one is playing. */
   intro: Intro | null = null;
-  /** Whole-level view: the world waits. */
-  map = false;
   rival: Rival | null = null;
   fps = 60;
 
@@ -117,7 +115,7 @@ export class Game {
     this.fx.clear(); this.blob.reset(); this.blob.size = 1;
     this.aim = null; this.after = 0; this.over = false; this.goo = 1e9; this.runMs = 0; this.metres = 0; this.deaths = 0; this.paused = false; this.acc = 0;
     this.compass.on = false;
-    this.intro = null; this.map = false; this.fx.trailLife = 0.3;
+    this.intro = null; this.fx.trailLife = 0.3;
   }
   private freeBody(b: Body) { if (b.gfx) { this.gl.freeMesh(b.gfx as Mesh); b.gfx = undefined; } this.fx.forget(b); }
 
@@ -234,7 +232,6 @@ export class Game {
 
   restart() {
     if (this.intro) return;
-    this.map = false;
     if (this.mode === 'level' && this.start) {
       this.sim.load(this.start); this.sim.launches = 0; this.sim.gems = 0; this.sim.events.length = 0;
       for (const b of this.sim.bodies) { b.px = b.x; b.py = b.y; b.pa = b.a; }
@@ -271,7 +268,6 @@ export class Game {
   private down(e: PointerEvent) {
     sound.unlock();
     if (this.intro) { this.intro.fast = true; return; }
-    if (this.map) { this.toggleMap(); return; }
     if (this.aim || this.paused || this.mode === 'menu' || this.sim.won) return;
     this.aim = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY };
   }
@@ -329,7 +325,6 @@ export class Game {
     const s = this.sim;
     this.time += dt;
     if (this.intro) { this.introUpdate(dt, this.intro); return; }
-    if (this.map) { this.mapUpdate(dt); return; }
     const v = this.readAim(), aiming = v.p > 0 && s.canLaunch();
     // A shared clock cannot be slowed down, so there is no bullet time in duels.
     this.slow = this.mode === 'duel' ? 1 : damp(this.slow, aiming ? (s.at || s.cannon ? 0.45 : 0.16) : 1, aiming ? 18 : 26, dt);
@@ -384,11 +379,6 @@ export class Game {
     this.moveCamera(dt, x, y, aiming ? v : null);
     this.easeSky(1 - Math.exp(-1.6 * dt));
   }
-  /** Zoom that fits a level between the interface bars. */
-  private fit(b: { x0: number; y0: number; x1: number; y1: number }) {
-    return Math.min(this.css.w / (b.x1 - b.x0 + 120), Math.max(120, this.css.h - 190) / (b.y1 - b.y0 + 120)) / this.baseScale();
-  }
-
   private introUpdate(dt: number, a: Intro) {
     const s = this.sim, c = this.cam, fx = this.fx, [hex, dark] = this.color(), was = a.t, g = s.goal!, px = a.x, py = a.y;
     const step = dt * (a.fast ? 5 : 1);
@@ -449,27 +439,6 @@ export class Game {
     this.hooks.scene();
   }
   private lit = new Set<number>();
-
-  toggleMap() {
-    if (this.mode !== 'level' || this.intro || this.sim.won || this.sim.dead) return;
-    this.map = !this.map; this.aim = null; this.cam.vx = this.cam.vy = 0;
-    sound.play(this.map ? 'air' : 'tap'); haptic('light');
-    this.hooks.scene();
-  }
-  private mapUpdate(dt: number) {
-    const b = bounds(this.sim, this.sim.x, this.sim.y), c = this.cam, r = 1 - Math.exp(-7 * dt);
-    c.x = lerp(c.x, (b.x0 + b.x1) / 2, r); c.y = lerp(c.y, (b.y0 + b.y1) / 2, r); c.z = lerp(c.z, Math.min(1, this.fit(b)), r);
-    c.roll = damp(c.roll, 0, 6, dt); c.shake = 0;
-    this.fx.update(dt);
-  }
-  /** Pulsing circles that keep the hero and the finish readable at any zoom. */
-  private mapMarks(zoom: number) {
-    const gl = this.gl, s = this.sim, u = this.dpr / zoom, p = (this.time * 1.1) % 1;
-    for (const [x, y, hex] of [[this.blob.x, this.blob.y, 0x7df6ff], [s.goal!.x, s.goal!.y, 0xffd257]] as const) {
-      gl.sprite('ring', x, y, (30 + p * 46) * u, (30 + p * 46) * u, 0, rgba(hex, 1 - p)); gl.sprite('ring', x, y, 34 * u, 34 * u, 0, rgba(hex, 0.95));
-    }
-    for (const q of s.picks) if (q.kind === 'gem' && !q.off) gl.sprite('glow', q.x, q.y, 44 * u, 44 * u, 0, rgba(0xffc933, 0.7, true));
-  }
 
   private skyF = [0, 0, 0, 0, 0, 0, 0, 0, 0];
   /** Eases the sky towards the current biome. Float space: 8-bit easing would stall on small steps. */
@@ -780,8 +749,7 @@ export class Game {
     this.blob.draw(gl, this.skin(), HATS.some((h) => h.id === save.hat) ? save.hat : '', s.charge > 0 && !s.at && !s.cannon);
     this.fx.draw(gl);
     if (this.goo < 1e8) this.drawGoo(cx, cy, vr, t);
-    if (this.map && s.goal) this.mapMarks(zoom);
-    if (!this.intro && !this.map) this.overlay(s, cx, cy, zoom);
+    if (!this.intro) this.overlay(s, cx, cy, zoom);
     gl.flush();
   }
 

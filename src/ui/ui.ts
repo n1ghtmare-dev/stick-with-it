@@ -36,7 +36,6 @@ const I = {
   ram: '<svg viewBox="0 0 24 24"><path d="M4 12h8M8 7.500L12.500 12 8 16.500M16 5v14M20 8v8" stroke-width="3.200"/></svg>',
   story: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500" stroke-dasharray="11 2.350"/><path d="M12 8.500v7M8.500 12h7"/></svg>',
   top: '<svg viewBox="0 0 24 24"><path d="M4 20v-6h5v6M9.500 20V5h5v15M15 20v-9h5v9"/></svg>',
-  map: '<svg viewBox="0 0 24 24"><path d="M3.500 6.500l5.500-2 6 2 5.500-2v13l-5.500 2-6-2-5.500 2zM9 4.500v13M15 6.500v13"/></svg>',
   lock: '<svg viewBox="0 0 24 24"><rect x="5.500" y="11" width="13" height="8.500" rx="2"/><path d="M8.500 11V8a3.500 3.500 0 0 1 7 0v3"/></svg>',
 };
 const pic = (n: string) => `<img src="${art(n)}" alt="">`;
@@ -571,23 +570,23 @@ export class UI {
 
   private hudScreen() {
     const m = this.g.mode, teach = m === 'level' && this.g.level === 0 && !save.lv[0];
-    this.show(`<div class="hud"><button class="btn teal ico" data-a="pause" aria-label="${this.t('Пауза', 'Pause')}">${I.pause}</button>${m === 'level' ? `<button class="btn teal ico" data-a="again" aria-label="${this.t('Заново', 'Restart')}">${I.again}</button><button class="btn teal ico" data-a="map" aria-label="${this.t('Карта', 'Map')}">${I.map}</button>` : ''}<span class="grow"></span><span class="chip" id="h1"></span><span class="chip" id="h2"></span></div>
+    this.show(`<div class="hud"><button class="btn teal ico" data-a="pause" aria-label="${this.t('Пауза', 'Pause')}">${I.pause}</button>${m === 'level' ? `<button class="btn teal ico" data-a="again" aria-label="${this.t('Заново', 'Restart')}">${I.again}</button>` : ''}<span class="grow"></span><span class="chip" id="h1"></span><span class="chip" id="h2"></span></div>
       ${m === 'climb' ? `<div class="metres" style="top:calc(var(--top) + 66px)"><span id="hm">0</span><small>${this.daily ? this.t('трасса дня', 'daily route') : ''}</small></div>` : ''}
       ${m === 'level' ? `<div class="opening"><small>${this.t('Уровень', 'Level')} ${this.g.level + 1}</small><b>${this.t(LEVELS[this.g.level].ru, LEVELS[this.g.level].en)}</b></div><p class="tapnote"></p>` : ''}
       ${teach ? `<div class="teach" id="teach"><i class="hand"></i>${this.t('Потяни назад и отпусти', 'Pull back and let go')}</div>` : ''}
       <button class="btn teal skip" id="skip" data-a="skip" hidden style="display:none">${this.t('Пропустить уровень', 'Skip level')}</button>`, 'clear hudscreen', {
-      pause: () => this.pause(), again: () => { this.g.restart(); this.scene(); }, map: () => this.g.toggleMap(),
+      pause: () => this.pause(), again: () => { this.g.restart(); this.scene(); },
       skip: () => { const i = this.g.level; if (!save.lv[i]) { save.lv[i] = [0, 0, 0]; persist(); } this.level(i + 1); },
     }, () => this.pause());
     this.screen.style.pointerEvents = '';
     this.hud(); this.scene();
   }
-  /** Hides the controls during the opening flight and the map view. */
+  /** Hides the controls during the opening flight. */
   private scene() {
     const g = this.g, n = this.screen.querySelector('.tapnote');
     if (!n) return;
-    this.screen.classList.toggle('cine', !!g.intro); this.screen.classList.toggle('mapped', g.map);
-    n.textContent = g.intro ? this.t('Нажми, чтобы ускорить', 'Tap to speed up') : g.map ? this.t('Нажми, чтобы вернуться', 'Tap to return') : '';
+    this.screen.classList.toggle('cine', !!g.intro);
+    n.textContent = g.intro ? this.t('Нажми, чтобы ускорить', 'Tap to speed up') : '';
   }
   private last = ['', ''];
   private hud() {
