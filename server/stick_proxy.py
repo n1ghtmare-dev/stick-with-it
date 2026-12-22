@@ -8,7 +8,7 @@ import asyncio
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import StreamingResponse
 
-HOST, PORT, MAX_BODY = "127.0.0.1", 8017, 16384
+HOST, PORT, MAX_BODY = "127.0.0.1", 8017, 640 * 1024
 router = APIRouter()
 
 

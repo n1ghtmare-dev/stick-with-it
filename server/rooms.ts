@@ -2,7 +2,7 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import { COUNTDOWN, WINS } from '../src/net/protocol.ts';
 import type { ClientMsg, Friend, Player, Sample, ServerMsg } from '../src/net/protocol.ts';
-import { cleanName, verifyInit } from './auth.ts';
+import { cleanName, sourceOf, verifyInit } from './auth.ts';
 import type { Store } from './store.ts';
 
 export interface Conn { send(m: ServerMsg): void; close(): void }
@@ -56,7 +56,7 @@ export class Rooms {
     const guest = /^[a-z0-9]{8,24}$/.test(m.guest) ? m.guest : randomBytes(6).toString('hex');
     const id = u ? String(u.id) : 'g' + guest, name = u ? cleanName(u.first_name) : (m.lang === 'ru' ? 'Гость ' : 'Guest ') + guest.slice(0, 3);
     const c: Client = { conn, id, name, tg: !!u, skin: ID.test(m.skin) ? m.skin : 'drop', hat: ID.test(m.hat) ? m.hat : '', room: null };
-    if (u) this.d.store.touch(id, name, u.language_code ?? 'en', 'app');
+    if (u) this.d.store.touch(id, name, u.language_code ?? 'en', sourceOf(u.start));
     if (!this.online.has(id)) this.online.set(id, new Set());
     this.online.get(id)!.add(c);
     conn.send({ t: 'me', id, name, tg: c.tg, friends: this.friends(id) });

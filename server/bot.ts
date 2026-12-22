@@ -58,8 +58,9 @@ export class Bot {
   }
 
   async onMessage(m: Msg) {
-    if (!m.from || m.chat.type !== 'private') return;
-    const id = String(m.from.id), [cmd, arg = ''] = (m.text ?? '').split(/\s+/), isStart = cmd === '/start';
+    // Service messages, such as a granted write permission, are not worth a greeting.
+    if (!m.from || m.chat.type !== 'private' || !m.text) return;
+    const id = String(m.from.id), [cmd, arg = ''] = m.text.split(/\s+/), isStart = cmd === '/start';
     const invite = isStart && /^d_[A-Z0-9]{6}$/.test(arg) ? arg.slice(2) : '';
     const src = invite ? 'friend' : isStart && /^[a-z0-9-]{1,24}$/.test(arg) ? arg : '';
     const name = cleanName(m.from.first_name), lang = m.from.language_code ?? 'en', ru = isRu(lang), admin = this.api.admin();
@@ -106,7 +107,7 @@ export class Bot {
     return [
       [{ text: ru ? '▶️ Играть' : '▶️ Play', web_app: { url: GAME } }],
       [{ text: ru ? '⚔️ Дуэль с другом' : '⚔️ Duel a friend', web_app: { url: `${GAME}?duel=1` } }],
-      [{ text: ru ? '💌 Поделиться игрой' : '💌 Share the game', url: `https://t.me/share/url?url=${encodeURIComponent(`https://t.me/${BOT}?start=share`)}&text=${text}` }],
+      [{ text: ru ? '💌 Поделиться игрой' : '💌 Share the game', url: `https://t.me/share/url?url=${encodeURIComponent(`https://t.me/${BOT}?startapp=share`)}&text=${text}` }],
     ];
   }
   private send(id: string, text: string, kb: Button[][] = []) {

@@ -6,7 +6,9 @@ import { Link } from '../net/link.ts';
 import type { Friend, Player, ServerMsg } from '../net/protocol.ts';
 import { LEVELS, PER_WORLD, WORLDS } from '../game/levels.ts';
 import { ACHS, checkAchievements, finishLevel, parOf, persist, save, starsOf, today, totalStars, unlocked } from '../game/store.ts';
-import { BOT, guardClose, haptic, inTelegram, initData, setBack, setHaptics, share, userLang } from '../platform/telegram.ts';
+import { postStory } from '../platform/story.ts';
+import type { Card } from '../platform/story.ts';
+import { appLink, askToWrite, canStory, guardClose, haptic, inTelegram, initData, setBack, setHaptics, share, userLang } from '../platform/telegram.ts';
 import { BIOMES } from '../render/atlas.ts';
 import { HATS, SKINS } from '../render/blob.ts';
 
@@ -26,6 +28,7 @@ const I = {
   swords: '<svg viewBox="0 0 24 24"><path d="M4.500 4.500l10.500 10.500M19.500 4.500L9 15M4.500 4.500h3M4.500 4.500v3M19.500 4.500h-3M19.500 4.500v3M12.500 17.500l5-5M11.500 17.500l-5-5M16 16l3.500 3.500M8 16l-3.500 3.500"/></svg>',
   blot: '<svg viewBox="0 0 24 24"><path class="f" d="M12 3c1.600 0 1.500 2.600 3 3.100 1.600.500 3.200-1.300 4.300 0 1.100 1.400-1.200 2.700-.900 4.200.300 1.400 3.100 1.700 2.800 3.500-.300 1.700-2.900.900-3.900 2-1 1.200.400 3.700-1.200 4.500-1.500.700-2.500-1.700-4.100-1.700s-2.600 2.400-4.100 1.700c-1.600-.800-.200-3.300-1.200-4.500-1-1.100-3.600-.300-3.900-2-.300-1.800 2.500-2.100 2.800-3.500.300-1.500-2-2.800-.900-4.200 1.100-1.300 2.700.500 4.300 0 1.500-.500 1.400-3.100 3-3.100z"/></svg>',
   ram: '<svg viewBox="0 0 24 24"><path d="M4 12h8M8 7.500L12.500 12 8 16.500M16 5v14M20 8v8" stroke-width="3.200"/></svg>',
+  story: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500" stroke-dasharray="11 2.350"/><path d="M12 8.500v7M8.500 12h7"/></svg>',
   lock: '<svg viewBox="0 0 24 24"><rect x="5.500" y="11" width="13" height="8.500" rx="2"/><path d="M8.500 11V8a3.500 3.500 0 0 1 7 0v3"/></svg>',
 };
 const GEM = '<img src="./assets/gem.webp" alt="">', STAR = '<img src="./assets/star.webp" alt="">', CRYSTAL = '<img src="./assets/crystal.webp" alt="">';
@@ -256,8 +259,17 @@ export class UI {
     this.view = 'lobby';
   }
 
+  private storyButton() { return canStory() ? `<button class="btn pink" data-a="story">${I.story}${this.t('В сторис', 'To story')}</button>` : ''; }
+  private story(card: Card) {
+    const b = this.screen.querySelector<HTMLButtonElement>('[data-a=story]');
+    if (b) b.disabled = true;
+    postStory(card)
+      .catch((e: unknown) => { console.error(e); this.toast(this.t('Не вышло, попробуй ещё раз', 'That failed, try again')); })
+      .finally(() => { if (b) b.disabled = false; });
+  }
+
   private invite(code: string) {
-    const url = inTelegram() ? `https://t.me/${BOT}?start=d_${code}` : `${location.origin}${location.pathname}?room=${code}`;
+    const url = inTelegram() ? appLink(`d_${code}`) : `${location.origin}${location.pathname}?room=${code}`;
     share(this.t('⚔️ Вызываю тебя на дуэль в Stick With It! Жми, я уже жду.', '⚔️ I challenge you to a duel in Stick With It! Tap, I am waiting.'), url);
   }
   private waiting(text: string, code: string) {
@@ -358,6 +370,7 @@ export class UI {
       if (this.room && !this.room.over) return;
       const back = () => { this.quitDuel(); this.lobby(); }, acts: Record<string, () => void> = {
         back, again: () => { this.link.send({ t: 'again' }); const b = this.screen.querySelector<HTMLButtonElement>('[data-a=again]')!; b.disabled = true; b.textContent = this.t('Ждём соперника…', 'Waiting…'); },
+        story: () => this.story({ top: this.t('Победа в дуэли', 'Duel won'), big: `${m.score[u]} : ${m.score[1 - u]}`, ask: this.t('Кто следующий?', 'Who is next?'), caption: this.t('Кто следующий? ⚔️', 'Who is next? ⚔️') }),
         share: () => share(win ? this.t(`Победил в дуэли ${m.score[u]}:${m.score[1 - u]} в Stick With It. Кто следующий?`, `Won a duel ${m.score[u]}:${m.score[1 - u]} in Stick With It. Who is next?`) : this.t('Меня только что размазали в Stick With It. Отомсти за меня!', 'I just got splattered in Stick With It. Avenge me!')),
       };
       EMOTES.forEach((_, i) => { acts['e' + i] = () => this.link.send({ t: 'emo', e: i }); });
@@ -365,10 +378,12 @@ export class UI {
         <div class="facts"><span class="chip">${GEM}+${prize}</span><span class="chip" id="vs"></span></div>
         <div class="emotes">${EMOTES.map((e, i) => `<button data-a="e${i}">${e}</button>`).join('')}</div>
         ${this.room ? `<button class="btn blue big" data-a="again">${I.again}${this.t('Реванш', 'Rematch')}</button>` : ''}
+        ${win ? this.storyButton() : ''}
         <div class="pair"><button class="btn" data-a="share">${I.send}${this.t('Похвастаться', 'Share')}</button><button class="btn teal" data-a="back">${this.t('Выйти', 'Leave')}</button></div></div>`, 'shade center', acts, back);
       document.getElementById('vs')!.textContent = `${this.t('соперник', 'rival')}: ${rival.name}`;
       this.view = 'end';
       this.achievements();
+      setTimeout(askToWrite, 1500);
     }, 1300);
   }
 
@@ -442,8 +457,10 @@ export class UI {
     this.show(`<div class="panel split"><h2>${best ? `<span class="new">${this.t('Новый рекорд!', 'New best!')}</span>` : this.t('Чвак.', 'Splat.')}</h2><div class="huge">${m} ${this.t('м', 'm')}</div>
       <div class="facts"><span class="chip">${GEM}+${reward}</span><span class="chip">&nbsp;${this.t('рекорд', 'best')} ${save.climb} ${this.t('м', 'm')}</span></div>
       <button class="btn blue big" data-a="again">${I.again}${this.t('Ещё раз', 'Again')}</button>
+      ${best ? this.storyButton() : ''}
       <div class="pair"><button class="btn" data-a="share">${I.send}${this.t('Вызов другу', 'Challenge')}</button><button class="btn teal" data-a="home">${I.home}${this.t('В меню', 'Menu')}</button></div></div>`, 'shade center', {
       again: () => this.climb(this.daily), home: () => this.menu(),
+      story: () => this.story({ top: this.daily ? this.t('Трасса дня', 'Daily route') : this.t('Новый рекорд', 'New best'), big: `${m} ${this.t('м', 'm')}`, ask: this.t('Обгонишь?', 'Beat me?'), caption: this.t('Обгонишь? 🧗', 'Beat me? 🧗') }),
       share: () => share(this.daily ? this.t(`Трасса дня в Stick With It: ${m} м. Она у всех одинаковая. Обгонишь?`, `Daily route in Stick With It: ${m} m. Same route for everyone. Beat me?`) : this.t(`Поднялся на ${m} м в Stick With It. Обгонишь?`, `I climbed ${m} m in Stick With It. Beat me?`)),
     }, () => this.menu());
     if (best) { sound.play('win'); haptic('success'); }

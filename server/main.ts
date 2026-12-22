@@ -8,7 +8,9 @@ import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import type { ClientMsg, ServerMsg } from '../src/net/protocol.ts';
+import { cleanName, sourceOf, verifyInit } from './auth.ts';
 import { Rooms } from './rooms.ts';
+import { Stories } from './stories.ts';
 import { Store } from './store.ts';
 
 const env = process.env, dir = env.DATA_DIR ?? './data', port = Number(env.PORT ?? 8017), agentKey = env.AGENT_KEY ?? '';
@@ -34,6 +36,7 @@ function isAgent(q: IncomingMessage) {
   return !!agentKey && a.length === b.length && timingSafeEqual(a, b);
 }
 
+const stories = new Stories();
 const rooms = new Rooms({ store, token: env.BOT_TOKEN ?? '', challenge });
 
 /* ───────────── player sessions ───────────── */
@@ -70,6 +73,14 @@ function stream(r: ServerResponse, onClose: () => void) {
   r.socket?.setNoDelay(true);
   r.on('close', onClose); r.on('error', onClose);
 }
+/** The player behind `Authorization: tma <initData>`. */
+const player = (q: IncomingMessage) => { const a = q.headers.authorization ?? ''; return a.startsWith('tma ') ? verifyInit(a.slice(4), env.BOT_TOKEN ?? '') : null; };
+async function binary(q: IncomingMessage, limit: number): Promise<Buffer> {
+  const parts: Buffer[] = [];
+  let size = 0;
+  for await (const c of q) { size += (c as Buffer).length; if (size > limit) throw new Error('too large'); parts.push(c as Buffer); }
+  return Buffer.concat(parts);
+}
 async function body(q: IncomingMessage): Promise<unknown> {
   let s = '';
   for await (const c of q) { s += c; if (s.length > 8192) throw new Error('too large'); }
@@ -88,6 +99,25 @@ async function handle(q: IncomingMessage, r: ServerResponse) {
     if (m.op === 'touch') store.touch(String(m.id), String(m.name), String(m.lang), String(m.src));
     if (m.op === 'ack') pending.get(m.n)?.(!!m.ok);
     return json(r, 200, m.op === 'stats' ? store.stats() : {});
+  }
+
+  if (path === '/visit' && post) {
+    const p = player(q);
+    if (!p) return json(r, 403);
+    store.touch(String(p.id), cleanName(p.first_name), p.language_code ?? 'en', sourceOf(p.start));
+    return json(r, 200);
+  }
+  if (path === '/story' && post) {
+    const p = player(q);
+    if (!p) return json(r, 403);
+    const id = stories.add(String(p.id), await binary(q, 600_000));
+    return id ? json(r, 200, { id }) : json(r, 429);
+  }
+  if (path.startsWith('/story/') && !post) {
+    const img = stories.get(path.slice(7).replace(/\.jpg$/, ''));
+    if (!img) return json(r, 404);
+    r.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': img.length }).end(img);
+    return;
   }
 
   const sid = u.searchParams.get('sid') ?? '';

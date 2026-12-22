@@ -56,7 +56,31 @@ export function guardClose(on: boolean) {
 export const initData = (): string => app?.initData ?? '';
 export const startParam = (): string => app?.initDataUnsafe?.start_param ?? '';
 
-export function share(text: string, url = `https://t.me/${BOT}?start=share`) {
+/** Opens the game directly, without the bot chat in between. */
+export const appLink = (start: string) => `https://t.me/${BOT}?startapp=${start}`;
+
+/** Lets the server count the visit and its source, even if the player never opens a duel. */
+export function reportVisit() {
+  if (initData()) fetch('/api/stick/visit', { method: 'POST', headers: { Authorization: `tma ${initData()}` } }).catch(() => {});
+}
+
+export const canStory = () => !!app?.isVersionAtLeast?.('7.8') && /android|ios/.test(app.platform);
+export function openStory(url: string, text: string) {
+  // Only Premium accounts may attach a tappable link.
+  const premium = !!app.initDataUnsafe?.user?.is_premium;
+  app.shareToStory(url, { text: text.slice(0, 200), ...(premium ? { widget_link: { url: appLink('story'), name: 'Stick With It' } } : {}) });
+}
+
+/** People who came by a direct link never pressed Start, so the bot needs permission to deliver challenges. Asked once. */
+export function askToWrite() {
+  try {
+    if (!app?.isVersionAtLeast('6.9') || !app.initDataUnsafe?.user || app.initDataUnsafe.user.allows_write_to_pm || localStorage.getItem('stick-write')) return;
+    localStorage.setItem('stick-write', '1');
+    app.requestWriteAccess();
+  } catch { /* storage or method unavailable */ }
+}
+
+export function share(text: string, url = appLink('share')) {
   const link = `https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`;
   if (app) app.openTelegramLink(link);
   else window.open(link, '_blank', 'noopener');
