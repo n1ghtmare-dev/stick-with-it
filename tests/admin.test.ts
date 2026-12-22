@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { News } from '../server/news.ts';
+import type { NewsMsg } from '../server/news.ts';
 import { Rooms } from '../server/rooms.ts';
 import { Store, dayOf } from '../server/store.ts';
 import { daily, finished, funnel, retention, sources } from '../src/admin/stats.ts';
@@ -65,4 +67,25 @@ test('forgetting erases a player everywhere and ends the session', () => {
   rooms.kick(id); s.forget(id); c.close();
   assert.equal(closed, 1);
   assert.deepEqual([Object.keys(s.data.users), s.data.users['2'].friends, Object.keys(s.data.days[20800])], [['2'], {}, ['2']]);
+});
+
+test('a new player is announced once, and only after Telegram has accepted it', async () => {
+  const s = fresh(), sent: NewsMsg[] = [], t = Date.now();
+  let ok = false;
+  const n = new News(s, async (m) => { sent.push(m); return ok; });
+  s.setAdmin('1');
+  s.touch('1', 'Owner', 'ru'); s.touch('2', 'B', 'ru', 'tiktok'); s.touch('3', 'C', 'en'); s.touch('2', 'B', 'ru');
+  await n.tick(true, t + 1000);
+  await n.tick(false, t + 6000);
+  assert.equal(sent.length, 0, 'too early, then no link to the bot');
+  await n.tick(true, t + 6000);
+  await n.tick(true, t + 20_000);
+  assert.equal(sent.length, 1, 'a failed message is not repeated at once');
+  ok = true; s.forget('3');
+  await n.tick(true, t + 70_000);
+  assert.deepEqual(sent[1].fresh.map((u) => [u.id, u.src]), [['2', 'tiktok']]);
+  s.touch('2', 'B', 'ru');
+  await n.tick(true, t + 200_000);
+  assert.equal(sent.length, 2);
+  assert.deepEqual(s.data.news, []);
 });

@@ -93,3 +93,13 @@ test('support reaches the owner escaped and is throttled', async () => {
   assert.equal(calls.length, 3);
   assert.match(calls[2].text, /через минуту/);
 });
+
+test('the owner learns about new players, one by one or as a crowd', async () => {
+  const { calls, say, bot } = setup(), one = { id: '42', name: 'Лёва', un: 'leva', src: 'friend', plat: 'ios', lang: 'ru' };
+  assert.equal(await bot.news({ fresh: [one], more: 0, users: 9 }), false);
+  await say('/start admin_secret', 9);
+  assert.equal(await bot.news({ fresh: [one], more: 0, users: 10 }), true);
+  assert.match(calls.at(-1)!.text, /Новый игрок<[^]*id=42">Лёва<\/a> @leva[^]*iPhone[^]*Всего игроков: 10/);
+  await bot.news({ fresh: [one, { ...one, id: '43', un: '', plat: '' }], more: 5, users: 17 });
+  assert.match(calls.at(-1)!.text, /Новые игроки: 7[^]*пока только в боте[^]*и ещё 5/);
+});

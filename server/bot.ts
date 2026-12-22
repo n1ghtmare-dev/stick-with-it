@@ -1,6 +1,8 @@
 /** Telegram bot: greeting, duel invitations and source statistics. Long polling, no webhook. */
 import { readFile } from 'node:fs/promises';
+import { plat, src as source } from '../src/admin/labels.ts';
 import { cleanName } from './auth.ts';
+import type { NewsMsg } from './news.ts';
 
 const GAME = 'https://indigosmart.ru/stick/', BOT = 'stickswithit_bot';
 interface Msg { chat: { id: number; type: string }; from?: { id: number; first_name: string; last_name?: string; username?: string; language_code?: string }; text?: string }
@@ -143,6 +145,14 @@ export class Bot {
     const n = `<b>${esc(from)}</b>`;
     const text = waiting ? (ru ? `⚔️ ${n} уже в комнате и ждёт тебя!` : `⚔️ ${n} is in the room, waiting for you!`) : (ru ? `⚔️ ${n} вызывает тебя на дуэль!` : `⚔️ ${n} challenges you to a duel!`);
     return !!await this.send(to, text, [[{ text: ru ? '⚔️ В бой' : '⚔️ Fight', web_app: { url: `${GAME}?room=${code}` } }]]);
+  }
+
+  /** Tells the owner who has just joined. */
+  async news({ fresh, more, users }: NewsMsg): Promise<boolean> {
+    const admin = this.api.admin(), all = fresh.length + more;
+    if (!admin || !fresh.length) return false;
+    const who = fresh.map((u) => `<a href="tg://user?id=${u.id}">${esc(u.name)}</a>${u.un ? ` @${esc(u.un)}` : ''}\n${esc(source(u.src))} · ${u.plat ? esc(plat(u.plat)) : 'пока только в боте'}${u.lang === 'en' ? ' · не на русском' : ''}`);
+    return !!await this.send(admin, [`🆕 <b>${all > 1 ? `Новые игроки: ${all}` : 'Новый игрок'}</b>`, ...who, ...(more ? [`и ещё ${more}`] : []), `Всего игроков: ${users}`].join('\n\n'), this.panel());
   }
 
   private asked = new Map<string, number>();

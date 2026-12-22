@@ -1,4 +1,5 @@
 /** Owner's dashboard. The server answers only to the owner's signed Telegram account. */
+import { plat, src } from './labels.ts';
 import './admin.css';
 import { LEVEL_COUNT, daily, finished, funnel, retention, sources } from './stats.ts';
 import type { Day } from './stats.ts';
@@ -11,10 +12,7 @@ const num = (n: number) => n.toLocaleString('ru-RU');
 const share = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : '—');
 const date = (day: number) => new Date(day * 86400_000).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 const plural = (n: number, a: string, b: string, c: string) => { const m = n % 100, k = n % 10; return m > 10 && m < 20 ? c : k === 1 ? a : k > 1 && k < 5 ? b : c; };
-const SRC: Record<string, string> = { '': 'Без метки', app: 'Прямой вход', friend: 'Позвал друг', share: 'Кнопка «Поделиться»', story: 'Сторис', tiktok: 'TikTok', reels: 'Reels', shorts: 'Shorts', vk: 'VK Клипы', chats: 'Чаты', channel: 'Канал' };
-const PLAT: Record<string, string> = { ios: 'iPhone', android: 'Android', android_x: 'Android', tdesktop: 'Компьютер', macos: 'Mac', web: 'Браузер', weba: 'Браузер', webk: 'Браузер' };
 const WORLDS = ['Каньон', 'Джунгли', 'Ледник', 'Фабрика', 'Космос'];
-const src = (s: string) => SRC[s] ?? s, plat = (s: string) => PLAT[s] ?? (s || 'неизвестно');
 const span = (sec: number) => (sec < 60 ? `${Math.round(sec)} с` : sec < 3600 ? `${Math.round(sec / 60)} мин` : `${Math.floor(sec / 3600)} ч ${Math.round((sec % 3600) / 60)} мин`);
 function ago(ms: number, now: number) {
   const m = Math.floor((now - ms) / 60000);

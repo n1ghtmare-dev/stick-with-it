@@ -11,12 +11,12 @@ export interface User { name: string; lang: 'ru' | 'en'; src: string; at: number
 export interface Progress { lv: number; stars: number; drops: number; jumps: number; pops: number }
 /** The owner thinks in Moscow days. */
 export const dayOf = (ms: number) => Math.floor((ms + 3 * 3600_000) / 86400_000);
-interface Data { users: Record<string, User>; duels: number; /** Telegram id of the owner. */ admin?: string; /** Duels and seconds played per day. */ log: Record<string, { d: number; t: number }>; /** Daily route results by day number. */ days: Record<string, Record<string, Score>> }
+interface Data { users: Record<string, User>; duels: number; /** Telegram id of the owner. */ admin?: string; /** New players the owner has not been told about yet. */ news: string[]; /** Duels and seconds played per day. */ log: Record<string, { d: number; t: number }>; /** Daily route results by day number. */ days: Record<string, Record<string, Score>> }
 
 export class Store {
   private file: string;
   private dirty = false;
-  data: Data = { users: {}, duels: 0, days: {}, log: {} };
+  data: Data = { users: {}, duels: 0, days: {}, log: {}, news: [] };
 
   constructor(file: string) {
     this.file = file;
@@ -28,6 +28,7 @@ export class Store {
   }
   /** Creates or refreshes a player; the traffic source is remembered only once. */
   touch(id: string, name: string, lang: string, src = ''): User {
+    if (!this.data.users[id] && id !== this.data.admin) this.data.news.push(id);
     const now = Date.now(), u = (this.data.users[id] ??= { name, lang: 'en', src, at: now, seen: now, friends: {} });
     u.name = name; u.lang = /^(ru|uk|be|kk|ky|uz|tg|hy|az)/.test(lang) ? 'ru' : 'en'; u.seen = now;
     const d = dayOf(now), days = (u.days ??= []);
@@ -79,6 +80,7 @@ export class Store {
   forget(id: string) {
     const { users, days } = this.data;
     delete users[id];
+    this.data.news = this.data.news.filter((n) => n !== id);
     for (const u of Object.values(users)) delete u.friends[id];
     for (const d of Object.values(days)) delete d[id];
     this.dirty = true;
@@ -100,6 +102,7 @@ export class Store {
     for (const u of all) by.set(u.src, (by.get(u.src) ?? 0) + 1);
     return { users: all.length, fresh: all.filter((u) => u.at > day).length, active: all.filter((u) => u.seen > day).length, duels: this.data.duels, sources: [...by].sort((a, b) => b[1] - a[1]).slice(0, 30) };
   }
+  told(ids: string[]) { const s = new Set(ids); this.data.news = this.data.news.filter((id) => !s.has(id)); this.dirty = true; }
   setAdmin(id: string) { this.data.admin = id; this.dirty = true; }
   /** Everything the owner's dashboard shows. */
   admin(online: (id: string) => boolean): AdminData {

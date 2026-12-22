@@ -2,6 +2,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { Bot } from './bot.ts';
 import type { Stats } from './bot.ts';
+import type { NewsMsg } from './news.ts';
 
 const env = process.env, api = env.API ?? 'https://indigosmart.ru/api/stick', stateFile = env.STATE ?? './agent.json';
 const headers = { Authorization: `Bearer ${env.AGENT_KEY}`, 'Content-Type': 'application/json' };
@@ -27,7 +28,7 @@ const bot = new Bot(env.BOT_TOKEN!, {
   setAdmin: (id) => { admin = id; writeFileSync(stateFile, JSON.stringify({ admin })); void post({ op: 'admin', id }, 6); },
 }, env.ADMIN_CLAIM ?? '');
 
-interface Call { n: number; to: string; from: string; code: string; waiting: boolean; ru: boolean }
+interface Call { n: number; news?: NewsMsg; to: string; from: string; code: string; waiting: boolean; ru: boolean }
 async function link() {
   for (;;) {
     try {
@@ -45,7 +46,8 @@ async function link() {
           buf = buf.slice(i + 2);
           if (!line.startsWith('data: ')) continue;
           const c = JSON.parse(line.slice(6)) as Call;
-          void bot.challenge(c.to, c.from, c.code, c.waiting, c.ru).then((ok) => post({ op: 'ack', n: c.n, ok }));
+          if (c.news) void bot.news(c.news).then((ok) => post({ op: 'ack', n: c.n, ok }, 3));
+          else void bot.challenge(c.to, c.from, c.code, c.waiting, c.ru).then((ok) => post({ op: 'ack', n: c.n, ok }));
         }
       }
       clearTimeout(idle);

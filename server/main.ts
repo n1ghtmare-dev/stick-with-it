@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import type { BoardKind, ClientMsg, ServerMsg } from '../src/net/protocol.ts';
 import { cleanName, sourceOf, verifyInit } from './auth.ts';
 import { Board } from './board.ts';
+import { News } from './news.ts';
 import { Rooms } from './rooms.ts';
 import { Stories } from './stories.ts';
 import { Store } from './store.ts';
@@ -23,15 +24,20 @@ const store = new Store(join(dir, 'db.json'));
 
 let agent: ServerResponse | null = null, seq = 0;
 const pending = new Map<number, (ok: boolean) => void>();
-function challenge(to: string, from: string, code: string, waiting = false): Promise<boolean> {
+/** Asks the bot to send something and resolves to whether Telegram has accepted it. */
+function ask(m: object, ms: number): Promise<boolean> {
   if (!agent) return Promise.resolve(false);
   const n = ++seq;
-  agent.write(`data: ${JSON.stringify({ n, to, from, code, waiting, ru: store.data.users[to]?.lang === 'ru' })}\n\n`);
+  agent.write(`data: ${JSON.stringify({ n, ...m })}\n\n`);
   return new Promise((ok) => {
-    const done = (v: boolean) => { clearTimeout(timer); pending.delete(n); ok(v); }, timer = setTimeout(() => done(false), 9000);
+    const done = (v: boolean) => { clearTimeout(timer); pending.delete(n); ok(v); }, timer = setTimeout(() => done(false), ms);
     pending.set(n, done);
   });
 }
+const challenge = (to: string, from: string, code: string, waiting = false) => ask({ to, from, code, waiting, ru: store.data.users[to]?.lang === 'ru' }, 9000);
+// Nobody waits for this one, so the bot may take its time with a bad connection.
+const news = new News(store, (m) => ask({ news: m }, 120_000));
+setInterval(() => void news.tick(!!agent), 3000);
 function isAgent(q: IncomingMessage) {
   const a = Buffer.from(q.headers.authorization ?? ''), b = Buffer.from('Bearer ' + agentKey);
   return !!agentKey && a.length === b.length && timingSafeEqual(a, b);
