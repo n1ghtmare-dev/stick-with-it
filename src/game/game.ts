@@ -629,7 +629,8 @@ export class Game {
     if (s.dead) { tx = c.x; ty = c.y; }
     if (s.won && s.goal) { tx = s.goal.x; ty = s.goal.y; }
     if (this.mode === 'climb' || this.mode === 'duel') tx *= 0.45;
-    if (this.mode === 'menu') { tx = 60 + Math.sin(this.time * 0.17) * 80; ty = this.css.h > this.css.w ? 60 : -60; }
+    // On short screens the buttons reach higher, so the hero is lifted clear of them.
+    if (this.mode === 'menu') { tx = 60 + Math.sin(this.time * 0.17) * 80; ty = land ? -60 : 60 + Math.max(0, 375 - this.css.h / 2) / this.baseScale(); }
     const w = aim ? 5 : 6.5, n = Math.max(1, Math.ceil(dt / 0.01)), h = dt / n;
     for (let i = 0; i < n; i++) {
       c.vx += ((tx - c.x) * w * w - 2 * w * c.vx) * h; c.vy += ((ty - c.y) * w * w - 2 * w * c.vy) * h;

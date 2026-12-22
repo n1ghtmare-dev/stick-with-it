@@ -36,6 +36,7 @@ const I = {
   ram: '<svg viewBox="0 0 24 24"><path d="M4 12h8M8 7.500L12.500 12 8 16.500M16 5v14M20 8v8" stroke-width="3.200"/></svg>',
   story: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500" stroke-dasharray="11 2.350"/><path d="M12 8.500v7M8.500 12h7"/></svg>',
   top: '<svg viewBox="0 0 24 24"><path d="M4 20v-6h5v6M9.500 20V5h5v15M15 20v-9h5v9"/></svg>',
+  star: '<svg viewBox="0 0 24 24"><path d="M12 3.8l2.55 5.17 5.7.83-4.12 4.02.97 5.68L12 16.82 6.9 19.5l.97-5.68L3.75 9.8l5.7-.83z"/></svg>',
   lock: '<svg viewBox="0 0 24 24"><rect x="5.500" y="11" width="13" height="8.500" rx="2"/><path d="M8.500 11V8a3.500 3.500 0 0 1 7 0v3"/></svg>',
 };
 const pic = (n: string) => `<img src="${art(n)}" alt="">`;
@@ -155,19 +156,15 @@ export class UI {
       <div class="bar">${this.wallet()}<span class="chip">${STAR}${totalStars()}</span><span class="grow"></span>${gift ? `<button class="gift" data-a="gift" aria-label="${this.t('Подарок дня', 'Daily gift')}"><img src="${art('chest')}" alt=""></button>` : ''}</div>
       <h1 class="logo">${logo}</h1><div class="grow"></div>
       <div class="menu">
-        <button class="btn blue big wide pop" data-a="play">${I.play}<span>${this.t('Играть', 'Play')}<small>${next + 1}. ${this.t(LEVELS[next].ru, LEVELS[next].en)}</small></span></button>
-        <button class="btn pink wide pop" style="animation-delay:.04s" data-a="duel">${I.swords}<span>${this.t('Дуэль с другом', 'Duel a friend')}</span></button>
-        <div class="pair">
-          <button class="btn pop" style="animation-delay:.06s" data-a="climb">${I.up}<span>${this.t('Подъём', 'Climb')}<small>${save.climb ? save.climb + this.t(' м', ' m') : this.t('бесконечный', 'endless')}</small></span></button>
-          <button class="btn pop" style="animation-delay:.12s" data-a="free">${I.globe}<span>${this.t('Свободный<br>мир', 'Free world')}</span></button>
+        <button class="btn blue big play pop" data-a="play">${I.play}<span>${this.t('Играть', 'Play')}<small>${next + 1}. ${this.t(LEVELS[next].ru, LEVELS[next].en)}</small></span></button>
+        <div class="modes">
+          <button class="btn pink pop" style="animation-delay:.05s" data-a="duel">${I.swords}<span>${this.t('Дуэль', 'Duel')}<small>${this.t('с другом', 'a friend')}</small></span></button>
+          <button class="btn pop" style="animation-delay:.1s" data-a="climb">${I.up}<span>${this.t('Подъём', 'Climb')}<small>${save.climb ? save.climb + this.t(' м', ' m') : this.t('на рекорд', 'endless')}</small></span></button>
+          <button class="btn pop" style="animation-delay:.15s" data-a="free">${I.globe}<span>${this.t('Мир', 'World')}<small>${this.t('свободный', 'free roam')}</small></span></button>
         </div>
-        <div class="row">
-          <button class="btn teal ico pop" style="animation-delay:.18s" data-a="levels" aria-label="${this.t('Уровни', 'Levels')}"><img src="${art('star')}" alt="" height="26"></button>
-          <button class="btn teal ico pop" style="animation-delay:.22s" data-a="shop" aria-label="${this.t('Гардероб', 'Wardrobe')}">${I.shop}</button>
-          <button class="btn teal ico pop" style="animation-delay:.24s" data-a="top" aria-label="${this.t('Таблица лидеров', 'Leaderboard')}">${I.top}</button>
-          <button class="btn teal ico pop" style="animation-delay:.26s" data-a="ach" aria-label="${this.t('Достижения', 'Achievements')}">${I.cup}</button>
-          <button class="btn teal ico pop" style="animation-delay:.3s" data-a="set" aria-label="${this.t('Настройки', 'Settings')}">${I.gear}</button>
-        </div>
+        <nav class="dock pop" style="animation-delay:.2s">
+          ${([['levels', I.star, 'Уровни', 'Levels'], ['shop', I.shop, 'Гардероб', 'Wardrobe'], ['top', I.top, 'Лидеры', 'Leaders'], ['ach', I.cup, 'Награды', 'Awards'], ['set', I.gear, 'Настройки', 'Settings']] as const).map(([a, icon, ru, en]) => `<button data-a="${a}">${icon}${this.t(ru, en)}</button>`).join('')}
+        </nav>
       </div>`, 'clear', {
       duel: () => this.duel(), play: () => this.level(next), climb: () => this.climbMenu(), free: () => this.free(), levels: () => this.levels(),
       top: () => this.board('day'), shop: () => this.shop('skin'), ach: () => this.ach(), set: () => this.settings(() => this.menu(false)), gift: () => this.gift(),
