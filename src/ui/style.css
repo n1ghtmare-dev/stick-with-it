@@ -117,6 +117,9 @@ svg .f { fill: currentColor; stroke: none; }
 .sw.on { background: var(--blue-d); }
 .sw.on::after { transform: translateX(26px); background: #fff; }
 
+.legal { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 18px; margin-top: 6px; }
+.legal button { color: var(--dim); font-size: 15px; min-height: 44px; padding: 8px 4px; text-decoration: underline; text-underline-offset: 4px; }
+
 /* ── HUD ── */
 .hud { position: absolute; inset: calc(var(--top) + 10px) 12px auto; display: flex; align-items: flex-start; gap: 9px; }
 .hud .btn { pointer-events: auto; }

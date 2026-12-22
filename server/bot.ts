@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { cleanName } from './auth.ts';
 
 const GAME = 'https://indigosmart.ru/stick/', BOT = 'stickswithit_bot';
-interface Msg { chat: { id: number; type: string }; from?: { id: number; first_name: string; last_name?: string; language_code?: string }; text?: string }
+interface Msg { chat: { id: number; type: string }; from?: { id: number; first_name: string; last_name?: string; username?: string; language_code?: string }; text?: string }
 type Button = { text: string; web_app?: { url: string }; url?: string };
 interface Reply<T> { ok: boolean; result: T; error_code?: number; description?: string; parameters?: { retry_after?: number } }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -14,6 +14,8 @@ export interface Stats { users: number; fresh: number; active: number; duels: nu
 export interface Backend {
   touch(id: string, name: string, lang: string, src: string): void;
   stats(): Promise<Stats | null>;
+  /** Erases the player on the game server. */
+  forget(id: string): Promise<boolean>;
   admin(): string;
   setAdmin(id: string): void;
 }
@@ -50,6 +52,8 @@ export class Bot {
       { command: 'start', description: ru ? 'Играть' : 'Play' },
       { command: 'duel', description: ru ? 'Дуэль с другом' : 'Duel a friend' },
       { command: 'help', description: ru ? 'Как играть' : 'How to play' },
+      { command: 'support', description: ru ? 'Написать разработчику' : 'Contact the developer' },
+      { command: 'privacy', description: ru ? 'Конфиденциальность и условия' : 'Privacy and terms' },
     ];
     await this.call('setMyCommands', { commands: cmd(false) });
     await this.call('setMyCommands', { commands: cmd(true), language_code: 'ru' });
@@ -72,6 +76,12 @@ export class Bot {
     const invite = isStart && /^d_[A-Z0-9]{6}$/.test(arg) ? arg.slice(2) : '';
     const src = invite ? 'friend' : isStart && /^[a-z0-9-]{1,24}$/.test(arg) ? arg : '';
     const name = cleanName(m.from.first_name), lang = m.from.language_code ?? 'en', ru = isRu(lang), admin = this.api.admin();
+    // Someone who came to erase the record must not get a new one for asking.
+    if (cmd === '/delete' || cmd === '/delete_yes') {
+      if (cmd === '/delete') return void await this.send(id, ru ? 'Удалить с сервера твоё имя, рекорды, друзей и статистику? Отменить это нельзя.\n\nОтправь /delete_yes, если уверен. Чтобы стереть ещё и прогресс на телефоне, используй «Настройки» → «Удалить мои данные» в игре.' : 'Erase your name, records, friends and statistics from the server? This cannot be undone.\n\nSend /delete_yes to confirm. To erase the progress on your device too, use Settings → Delete my data in the game.');
+      const ok = await this.api.forget(id);
+      return void await this.send(id, ok ? (ru ? 'Готово, данные на сервере удалены.' : 'Done, your data on the server has been erased.') : (ru ? 'Сервер сейчас не отвечает. Попробуй ещё раз через минуту.' : 'The server is not responding. Please try again in a minute.'));
+    }
     this.api.touch(id, name, lang, src);
 
     if (isStart && this.claim && arg === `admin_${this.claim}` && (!admin || admin === id)) {
@@ -89,7 +99,12 @@ export class Bot {
         ? '⚔️ <b>Дуэль</b>\n\nОтправь ссылку другу. Бой начнётся, как только он зайдёт.'
         : '⚔️ <b>Duel</b>\n\nSend the link to a friend. The fight starts as soon as they join.',
         [[{ text: ru ? '⚔️ Позвать друга' : '⚔️ Invite a friend', web_app: { url: `${GAME}?duel=1` } }]]);
-    } else if (cmd === '/help') {
+    } else if (cmd === '/privacy' || cmd === '/terms') {
+      const l = ru ? 'ru' : 'en';
+      await this.send(id, ru ? 'Коротко: храним имя и игровые успехи, рекламы и слежки нет. Удалить всё: /delete, задать вопрос: /support.' : 'In short: we keep your first name and game results, with no ads and no tracking. Erase everything: /delete, ask a question: /support.', [
+        [{ text: ru ? 'Политика конфиденциальности' : 'Privacy Policy', url: `${GAME}privacy.html#${l}` }], [{ text: ru ? 'Условия использования' : 'Terms of Use', url: `${GAME}terms.html#${l}` }]]);
+    } else if (cmd === '/support') await this.support(id, name, m.from.username ?? '', m.text.slice(cmd.length).trim(), ru, admin);
+    else if (cmd === '/help') {
       await this.send(id, ru
         ? '<b>Как играть</b>\n\n👆 Потяни назад в любом месте экрана и отпусти, как рогатку\n🧲 Капля липнет почти ко всему\n🫧 Голубой шар даёт ещё один прыжок в воздухе\n⭐ Три звезды: финиш, все капли, мало прыжков\n⚔️ В дуэли врезайся в соперника с разгона, а за 4 капли кидай кляксу'
         : '<b>How to play</b>\n\n👆 Pull back anywhere and let go, like a slingshot\n🧲 The droplet sticks to almost anything\n🫧 A cyan bubble grants one more launch in mid-air\n⭐ Three stars: finish, all drops, few launches\n⚔️ In a duel, ram your rival at speed and throw ink for 4 drops', this.menu(ru));
@@ -130,6 +145,15 @@ export class Bot {
     return !!await this.send(to, text, [[{ text: ru ? '⚔️ В бой' : '⚔️ Fight', web_app: { url: `${GAME}?room=${code}` } }]]);
   }
 
+  private asked = new Map<string, number>();
+  /** Passes a question to the owner; the bot itself keeps nothing. */
+  private async support(id: string, name: string, nick: string, text: string, ru: boolean, admin: string) {
+    if (!text) return void await this.send(id, ru ? 'Напиши вопрос в том же сообщении, например:\n<code>/support не открывается уровень 5</code>' : 'Put your question in the same message, for example:\n<code>/support level 5 does not open</code>');
+    if (Date.now() - (this.asked.get(id) ?? 0) < 60_000) return void await this.send(id, ru ? 'Прошлое сообщение уже передано. Следующее можно отправить через минуту.' : 'Your last message has been passed on. You can send another one in a minute.');
+    const sent = admin && await this.send(admin, `💬 <b>${esc(name)}</b>${nick ? ` @${esc(nick)}` : ''} (<a href="tg://user?id=${id}">${id}</a>)\n\n${esc(text.slice(0, 1500))}`);
+    if (sent) this.asked.set(id, Date.now());
+    await this.send(id, sent ? (ru ? 'Передал разработчику. Он ответит тебе в личные сообщения.' : 'Passed on to the developer, who will answer you in a private message.') : (ru ? 'Сейчас не получилось передать сообщение. Попробуй позже.' : 'The message could not be delivered now. Please try later.'));
+  }
   private panel(): Button[][] { return [[{ text: '📊 Открыть админку', web_app: { url: `${GAME}admin.html` } }]]; }
   /** Only the owner sees /admin in the command list. */
   private ownerMenu(id: string) {

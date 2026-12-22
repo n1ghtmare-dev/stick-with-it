@@ -75,6 +75,16 @@ export class Store {
     delete this.data.users[a]?.friends[b]; delete this.data.users[b]?.friends[a];
     this.dirty = true;
   }
+  /** Erases a player everywhere, other people's friend lists included. */
+  forget(id: string) {
+    const { users, days } = this.data;
+    delete users[id];
+    for (const u of Object.values(users)) delete u.friends[id];
+    for (const d of Object.values(days)) delete d[id];
+    this.dirty = true;
+    // A promise to delete should not wait for the next autosave.
+    this.flush();
+  }
   result(winner: string, loser: string) {
     this.data.duels++; this.today().d++;
     const w = this.data.users[winner]?.friends[loser], l = this.data.users[loser]?.friends[winner];

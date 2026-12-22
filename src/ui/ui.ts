@@ -8,10 +8,10 @@ import { Link } from '../net/link.ts';
 import { PROTOCOL } from '../net/protocol.ts';
 import type { BoardKind, BoardRow, Friend, Player, ServerMsg } from '../net/protocol.ts';
 import { LEVELS, PER_WORLD, WORLDS } from '../game/levels.ts';
-import { ACHS, checkAchievements, finishLevel, parOf, persist, progress, save, starsOf, today, totalStars, unlocked } from '../game/store.ts';
+import { ACHS, checkAchievements, finishLevel, parOf, persist, progress, save, starsOf, today, totalStars, unlocked, wipe } from '../game/store.ts';
 import { postStory } from '../platform/story.ts';
 import type { Card } from '../platform/story.ts';
-import { appLink, askToWrite, canStory, guardClose, haptic, inTelegram, initData, reportVisit, setBack, setHaptics, share, userLang } from '../platform/telegram.ts';
+import { appLink, askToWrite, canStory, closeApp, forgetMe, guardClose, openPage, haptic, inTelegram, initData, reportVisit, setBack, setHaptics, share, userLang } from '../platform/telegram.ts';
 import { BIOMES } from '../render/atlas.ts';
 import { HATS, SKINS } from '../render/blob.ts';
 import { CallCard } from './call.ts';
@@ -229,10 +229,29 @@ export class UI {
     this.show(this.header(this.t('Настройки', 'Settings')) + `<div class="scroll">
       ${row('snd', 'Звуки', 'Sounds')}${row('mus', 'Музыка', 'Music')}${row('vib', 'Вибрация', 'Haptics')}
       ${row('inv', 'Прямое управление', 'Direct aiming', 'Куда тянешь, туда и летишь. Выключено — как рогатка', 'Fly where you drag. Off: pull back like a slingshot')}
-      <button class="item" data-a="lang" style="text-align:left"><div>${this.t('Язык', 'Language')}</div><span>${this.t('Русский', 'English')}</span></button></div>`, 'solid', {
+      <button class="item" data-a="lang" style="text-align:left"><div>${this.t('Язык', 'Language')}</div><span>${this.t('Русский', 'English')}</span></button>
+      <div class="legal"><button data-a="privacy">${this.t('Конфиденциальность', 'Privacy')}</button><button data-a="terms">${this.t('Условия', 'Terms')}</button><button data-a="erase">${this.t('Удалить мои данные', 'Delete my data')}</button></div></div>`, 'solid', {
+      privacy: () => openPage(`privacy.html#${this.lang}`), terms: () => openPage(`terms.html#${this.lang}`), erase: () => this.erase(back),
       back, snd: flip('snd'), mus: flip('mus'), vib: flip('vib'), inv: flip('inv'),
       lang: () => { save.set.lang = this.lang === 'ru' ? 'en' : 'ru'; persist(); this.applySettings(); this.settings(back); },
     }, back);
+  }
+
+  /** Deletion in two steps: it cannot be undone. */
+  private erase(back: () => void, failed = false) {
+    const cancel = () => this.settings(back);
+    this.show(`<div class="panel"><h2>${this.t('Удалить всё?', 'Delete everything?')}</h2><p>${this.t('Исчезнут уровни, капли, шапки, рекорды и друзья. Вернуть их будет нельзя.', 'Levels, drops, hats, records and friends will disappear for good.')}</p>
+      ${failed ? `<p class="bad">${this.t('Сервер не ответил, ничего не удалено. Попробуй ещё раз.', 'The server did not answer and nothing was deleted. Try again.')}</p>` : ''}
+      <button class="btn blue" data-a="back">${this.t('Оставить', 'Keep')}</button><button class="btn teal" data-a="yes">${this.t('Удалить навсегда', 'Delete forever')}</button></div>`, 'shade center', {
+      back: cancel, yes: async () => {
+        this.screen.querySelectorAll<HTMLButtonElement>('.btn').forEach((b) => { b.disabled = true; });
+        this.link.close();
+        if (!await forgetMe()) { if (inTelegram()) this.link.open(); this.erase(back, true); return; }
+        wipe();
+        this.g.paused = true;
+        this.show(`<div class="panel"><h2>${this.t('Готово', 'Done')}</h2><p>${this.t('Все данные удалены.', 'All your data has been deleted.')}</p><button class="btn blue" data-a="bye">${this.t('Закрыть игру', 'Close the game')}</button></div>`, 'solid center', { bye: closeApp }, closeApp);
+      },
+    }, cancel);
   }
 
   /* ───────────── in game ───────────── */

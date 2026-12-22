@@ -44,14 +44,21 @@ export function merge(a: Save, b: Save): Save {
 }
 
 export let save: Save = fresh();
-let cloudTimer = 0;
+let cloudTimer = 0, frozen = false;
 
 export async function loadSave() {
   try { save = parse(localStorage.getItem(KEY)) ?? save; } catch { /* storage blocked */ }
   const c = parse(await cloudLoad());
   if (c) save = merge(save, c);
 }
+/** Clears the device; later saves of this session are ignored. */
+export function wipe() {
+  frozen = true;
+  clearTimeout(cloudTimer);
+  try { for (const k of [KEY, 'stick-guest', 'stick-write']) localStorage.removeItem(k); sessionStorage.clear(); } catch { /* storage blocked */ }
+}
 export function persist() {
+  if (frozen) return;
   save.ts = Date.now();
   const s = JSON.stringify(save);
   try { localStorage.setItem(KEY, s); } catch { /* storage blocked */ }

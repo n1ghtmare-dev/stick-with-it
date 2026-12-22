@@ -54,3 +54,15 @@ test('time counts while the app is on screen', () => {
     assert.equal(Math.round(s.data.users.gabcdef123456.time!), 60);
   } finally { Date.now = real; }
 });
+
+test('forgetting erases a player everywhere and ends the session', () => {
+  const s = fresh(), rooms = new Rooms({ store: s, token: '', challenge: async () => true });
+  let closed = 0;
+  const c = rooms.accept({ send: () => {}, close: () => { closed++; } });
+  c.message({ t: 'hi', v: PROTOCOL, init: '', guest: 'abcdef123456', skin: '', hat: '', lang: 'ru' });
+  const id = 'gabcdef123456';
+  s.touch(id, 'G', 'ru'); s.touch('2', 'B', 'ru'); s.befriend(id, '2'); s.score(id, 50, 20800, 1); s.score('2', 40, 20800, 1);
+  rooms.kick(id); s.forget(id); c.close();
+  assert.equal(closed, 1);
+  assert.deepEqual([Object.keys(s.data.users), s.data.users['2'].friends, Object.keys(s.data.days[20800])], [['2'], {}, ['2']]);
+});

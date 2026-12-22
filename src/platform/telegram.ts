@@ -65,9 +65,31 @@ export const startParam = (): string => app?.initDataUnsafe?.start_param ?? '';
 /** Opens the game directly, without the bot chat in between. */
 export const appLink = (start: string) => `https://t.me/${BOT}?startapp=${start}`;
 
+/** Set after the player erased everything: nothing may be written again in this session. */
+let forgotten = false;
+/** Erases the server record, then the cloud copy. Resolves to false when the server did not confirm. */
+export async function forgetMe(): Promise<boolean> {
+  if (initData()) {
+    try {
+      const r = await fetch('/api/stick/forget', { method: 'POST', headers: { Authorization: `tma ${initData()}` } });
+      if (!r.ok) return false;
+    } catch { return false; }
+  }
+  forgotten = true;
+  const c = cloud();
+  if (c) await within(new Promise<void>((ok) => c.removeItems(['n', 's0', 's1', 's2', 's3', 's4', 's5'], () => ok())), 4000);
+  return true;
+}
+export const closeApp = () => { if (app) app.close(); else location.reload(); };
+/** Opens a page of the game site over the app. */
+export function openPage(file: string) {
+  const url = new URL(file, location.href.split(/[?#]/)[0]).href;
+  if (app?.openLink) app.openLink(url); else window.open(url, '_blank', 'noopener');
+}
+
 /** Lets the server count the visit and its source, even if the player never opens a duel. */
 export function reportVisit(pr: number[], open = false) {
-  if (initData()) fetch('/api/stick/visit', { method: 'POST', keepalive: true, headers: { Authorization: `tma ${initData()}` }, body: JSON.stringify({ plat: String(app?.platform ?? ''), open, pr }) }).catch(() => {});
+  if (initData() && !forgotten) fetch('/api/stick/visit', { method: 'POST', keepalive: true, headers: { Authorization: `tma ${initData()}` }, body: JSON.stringify({ plat: String(app?.platform ?? ''), open, pr }) }).catch(() => {});
 }
 
 export const canStory = () => !!app?.isVersionAtLeast?.('7.8') && /android|ios/.test(app.platform);

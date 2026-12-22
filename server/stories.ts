@@ -4,8 +4,13 @@ import { randomBytes } from 'node:crypto';
 const TTL = 3600_000, MAX = 120, PER_MINUTE = 5;
 
 export class Stories {
-  private items = new Map<string, { img: Buffer; at: number }>();
+  private items = new Map<string, { img: Buffer; at: number; user: string }>();
   private recent = new Map<string, number[]>();
+
+  constructor() { setInterval(() => this.sweep(), 300_000).unref(); }
+  /** Pictures really disappear within the promised hour, even if nobody uploads a new one. */
+  sweep(now = Date.now()) { for (const [k, v] of this.items) if (now - v.at > TTL - 300_000) this.items.delete(k); }
+  forget(user: string) { for (const [k, v] of this.items) if (v.user === user) this.items.delete(k); this.recent.delete(user); }
 
   /** Returns the picture id, or an empty string when the player uploads too often. */
   add(user: string, img: Buffer, now = Date.now()): string {
@@ -16,7 +21,7 @@ export class Stories {
     this.recent.set(user, [...times, now]);
     for (const [k, v] of this.items) if (now - v.at > TTL || this.items.size >= MAX) this.items.delete(k); else break;
     const id = randomBytes(12).toString('hex');
-    this.items.set(id, { img, at: now });
+    this.items.set(id, { img, at: now, user });
     return id;
   }
   get(id: string, now = Date.now()): Buffer | null {

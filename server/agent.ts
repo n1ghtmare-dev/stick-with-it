@@ -23,6 +23,7 @@ const bot = new Bot(env.BOT_TOKEN!, {
   touch: (id, name, lang, src) => void post({ op: 'touch', id, name, lang, src }, 6),
   stats: () => post({ op: 'stats' }, 2) as Promise<Stats | null>,
   admin: () => admin,
+  forget: async (id) => !!await post({ op: 'forget', id }, 3),
   setAdmin: (id) => { admin = id; writeFileSync(stateFile, JSON.stringify({ admin })); void post({ op: 'admin', id }, 6); },
 }, env.ADMIN_CLAIM ?? '');
 

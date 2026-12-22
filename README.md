@@ -99,6 +99,10 @@ L('Бочки', 'Barrel Hop', (b) => {
 
 Сборка из `dist/` — обычная статика, её можно положить на любой HTTPS-хостинг. В [@BotFather](https://t.me/BotFather) укажи адрес в настройках Mini App, а имя бота поменяй в `src/platform/telegram.ts`. Для дуэлей и ответов бота понадобится [сервер](server/README.md).
 
+## Данные игроков
+
+Что хранится и как это удалить: [политика конфиденциальности](https://indigosmart.ru/stick/privacy.html), [условия](https://indigosmart.ru/stick/terms.html). Если поднимаешь свою копию игры, замени в них контакты на свои.
+
 ## Благодарности
 
 Графика создана с помощью GPT. Шрифт [Balsamiq Sans](https://fonts.google.com/specimen/Balsamiq+Sans) распространяется по лицензии OFL. Код доступен по лицензии [MIT](LICENSE).

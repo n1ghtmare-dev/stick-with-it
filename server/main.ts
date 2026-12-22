@@ -99,6 +99,7 @@ async function handle(q: IncomingMessage, r: ServerResponse) {
     const m = await body(q) as { op: string; id: string; name: string; lang: string; src: string; n: number; ok: boolean };
     if (m.op === 'admin' && /^\d{1,16}$/.test(String(m.id))) store.setAdmin(String(m.id));
     if (m.op === 'touch') store.touch(String(m.id), String(m.name), String(m.lang), String(m.src));
+    if (m.op === 'forget') { rooms.kick(String(m.id)); store.forget(String(m.id)); }
     if (m.op === 'ack') pending.get(m.n)?.(!!m.ok);
     return json(r, 200, m.op === 'stats' ? store.stats() : {});
   }
@@ -110,6 +111,13 @@ async function handle(q: IncomingMessage, r: ServerResponse) {
     // Older pages send no body at all.
     const m = await body(q).catch(() => null) as { plat?: unknown; open?: unknown; pr?: unknown } | null;
     store.report(String(p.id), { ...(m ?? {}), un: p.username ?? '' });
+    return json(r, 200);
+  }
+  if (path === '/forget' && post) {
+    const p = player(q);
+    if (!p) return json(r, 403);
+    const id = String(p.id);
+    rooms.kick(id); stories.forget(id); store.forget(id);
     return json(r, 200);
   }
   if (path === '/admin' && !post) {

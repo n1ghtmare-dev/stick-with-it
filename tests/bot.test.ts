@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { Bot } from '../server/bot.ts';
 
 function setup(reject = false) {
-  const calls: { method: string; text: string; keyboard: string; photo: unknown }[] = [], seen: string[][] = [];
+  const calls: { method: string; text: string; keyboard: string; photo: unknown }[] = [], seen: string[][] = [], gone: string[] = [];
   let admin = '';
   globalThis.fetch = (async (url: string, o: { body: string | FormData }) => {
     const method = url.split('/').pop()!, f = o.body, get = (k: string) => (f instanceof FormData ? f.get(k) : JSON.parse(f)[k]);
@@ -14,11 +14,11 @@ function setup(reject = false) {
   }) as unknown as typeof fetch;
   process.env.COVER = 'public/og.jpg';
   const bot = new Bot('1:t', {
-    touch: (...a) => { seen.push(a); }, admin: () => admin, setAdmin: (id) => { admin = id; },
+    touch: (...a) => { seen.push(a); }, admin: () => admin, setAdmin: (id) => { admin = id; }, forget: async (id) => { gone.push(id); return true; },
     stats: async () => ({ users: 3, fresh: 1, active: 2, duels: 4, sources: [['tiktok', 2], ['', 1]] }),
   }, 'secret');
   const say = (text: string, id = 5, lang = 'ru') => bot.onMessage({ chat: { id, type: 'private' }, from: { id, first_name: 'Аня <3', language_code: lang }, text });
-  return { calls, seen, say, bot };
+  return { calls, seen, gone, say, bot };
 }
 
 test('start greets with a picture, remembers the source and reuses the upload', async () => {
@@ -68,4 +68,28 @@ test('an answer survives a short loss of connection, but is never sent twice', a
   globalThis.fetch = (async () => { sent++; throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNRESET' } }); }) as typeof fetch;
   await say('/help');
   assert.equal(sent, 1);
+});
+
+test('deletion needs a confirmation and leaves no new record behind', async () => {
+  const { calls, seen, gone, say } = setup();
+  await say('/delete');
+  assert.deepEqual(gone, []);
+  await say('/delete_yes');
+  assert.deepEqual([gone, seen], [['5'], []]);
+  assert.match(calls.at(-1)!.text, /удалены/);
+});
+
+test('support reaches the owner escaped and is throttled', async () => {
+  const { calls, say } = setup();
+  await say('/start admin_secret', 9);
+  calls.length = 0;
+  await say('/support');
+  assert.match(calls[0].text, /в том же сообщении/);
+  calls.length = 0;
+  await say('/support <b>не работает</b>');
+  assert.match(calls[0].text, /&lt;b&gt;не работает/);
+  assert.match(calls[1].text, /Передал/);
+  await say('/support ещё');
+  assert.equal(calls.length, 3);
+  assert.match(calls[2].text, /через минуту/);
 });

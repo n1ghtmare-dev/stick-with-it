@@ -39,6 +39,11 @@ export class Rooms {
     this.since.set(id, now);
   }
   isOnline(id: string) { return this.online.has(id); }
+  /** Ends every session of a player who asked to be forgotten, so nothing writes the record back. */
+  kick(id: string) {
+    for (const c of [...(this.online.get(id) ?? [])]) { this.leave(c); c.conn.close(); }
+    for (const r of this.rooms.values()) if (r.call === id) r.call = undefined;
+  }
   private sweep() {
     const now = Date.now();
     for (const id of this.online.keys()) this.clock(id);

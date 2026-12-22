@@ -1,0 +1,21 @@
+@font-face { font-family: 'Balsamiq Sans'; font-weight: 700; font-display: swap; src: url('./fonts/balsamiq-lat.woff2') format('woff2'); }
+@font-face { font-family: 'Balsamiq Sans'; font-weight: 700; font-display: swap; src: url('./fonts/balsamiq-cyr.woff2') format('woff2'); unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+:root { color-scheme: dark; }
+* { box-sizing: border-box; }
+html { background: #0f2932; scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+body { margin: 0 auto; max-width: 700px; padding: 18px 20px 60px; color: #e4f1f2; font: 17px/1.6 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+nav { display: flex; gap: 8px; margin-bottom: 26px; }
+nav a { padding: 9px 18px; border-radius: 14px; background: #1b434d; color: #b9d6da; text-decoration: none; }
+nav a[aria-current] { background: #0f68c9; color: #fff; }
+h1 { font: 700 34px/1.15 'Balsamiq Sans', sans-serif; margin: 0; color: #58d4ff; }
+h2 { font: 700 21px/1.3 'Balsamiq Sans', sans-serif; margin: 32px 0 8px; }
+p, ul { margin: 0 0 12px; } ul { padding-left: 22px; } li { margin: 5px 0; }
+.date { color: #9fc0c5; font-size: 15px; margin: 6px 0 20px; }
+.lead { padding: 15px 18px; border-radius: 16px; background: #183b45; }
+a { color: #7ccbf5; } a:focus-visible { outline: 2px solid #7ccbf5; outline-offset: 3px; }
+code { background: #1b434d; padding: 2px 7px; border-radius: 6px; font-size: 15px; }
+table { width: 100%; border-collapse: collapse; margin-bottom: 14px; font-size: 16px; }
+th { text-align: left; color: #9fc0c5; font-weight: 500; }
+th, td { padding: 10px 14px 10px 0; vertical-align: top; border-bottom: 1px solid #25505b; } td + td, th + th { padding-right: 0; }
+article + article { margin-top: 70px; }
+.one article { display: none; margin-top: 0; } .one article.on { display: block; }
