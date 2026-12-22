@@ -8,14 +8,15 @@ export const BOT = 'stickswithit_bot';
 const inside = /tgWebApp/.test(location.hash + location.search);
 let app: any = null;
 
-/** Loads our own copy of the SDK, and only inside Telegram: telegram.org itself may be unreachable. */
+/** Starts our own copy of the SDK, and only inside Telegram: telegram.org itself may be unreachable. The build puts the copy right into the page. */
 export async function initTelegram(): Promise<void> {
   if (!inside) return;
   await within(new Promise<void>((ok) => {
-    const s = document.createElement('script');
+    const s = document.createElement('script'), here = document.getElementById('tg')?.textContent;
     s.onload = s.onerror = () => ok();
-    s.src = './tg.js';
+    if (here) s.text = here; else s.src = './tg.js';
     document.head.append(s);
+    if (here) ok();
   }), 9000);
   app = window.Telegram?.WebApp ?? null;
   if (!app) return;

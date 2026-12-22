@@ -1,5 +1,4 @@
-@font-face { font-family: 'Balsamiq Sans'; font-weight: 700; font-display: swap; src: url('/fonts/balsamiq-lat.woff2') format('woff2'); }
-@font-face { font-family: 'Balsamiq Sans'; font-weight: 700; font-display: swap; src: url('/fonts/balsamiq-cyr.woff2') format('woff2'); unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+/* The font comes with the pictures, see src/core/pack.ts. */
 
 :root {
   /* One scale for the whole interface: corners, gaps and control heights.

@@ -1,5 +1,4 @@
 import './ui/style.css';
-import { within } from './core/net.ts';
 import { Game } from './game/game.ts';
 import { loadSave, progress, save } from './game/store.ts';
 import { initTelegram, reportVisit, startParam } from './platform/telegram.ts';
@@ -12,8 +11,6 @@ async function start() {
   await Promise.all([
     game.load((p) => { bar.style.width = `${Math.round(p * 100)}%`; }),
     initTelegram().then(loadSave),
-    // A late font is a blemish, a frozen loading screen is a lost player.
-    within(document.fonts.load('700 40px "Balsamiq Sans"', 'Aя'), 3000),
   ]);
   const ui = new UI(game);
   reportVisit(progress(), true);
@@ -32,7 +29,5 @@ async function start() {
 start().catch((e: unknown) => {
   console.error(e);
   const m = e instanceof Error ? e.message : String(e);
-  if (!/WebGL2/.test(m)) { window.boot?.fail(m); return; }
-  window.boot?.log('fail webgl2');
-  document.getElementById('why')!.textContent = 'Нужен WebGL2: обнови Telegram или систему телефона. / Please update your browser.';
+  window.boot?.fail(m, /WebGL2/.test(m) ? 'Нужен WebGL2: обнови Telegram или систему телефона. / Please update your browser.' : undefined);
 });

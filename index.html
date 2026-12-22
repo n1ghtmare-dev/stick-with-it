@@ -22,33 +22,39 @@
     <button id="retry" class="btn blue" hidden></button>
   </div>
   <script>
-    // Runs before everything else: reports progress to our own server log and never leaves a blank screen.
+    // Runs before everything else: never leaves a blank screen and tells our own server log how the start went.
     (function () {
-      var t0 = Date.now(), done = false, stage = 'html', ru = /^(ru|uk|be|kk)/.test(navigator.language || '');
+      var t0 = Date.now(), done = false, timer, stage = 'html', ru = /^(ru|uk|be|kk)/.test(navigator.language || '');
       function $(i) { return document.getElementById(i); }
-      function log(s) { stage = s; try { new Image().src = './favicon.png?boot=' + encodeURIComponent(String(s).slice(0, 90)) + '&t=' + (Date.now() - t0); } catch (e) {} }
-      function again() { var q = new URLSearchParams(location.search); q.set('r', Date.now().toString(36)); location.replace(location.pathname + '?' + q + location.hash); }
-      function fail(why) {
+      // One small request at the very end: during the loading the network is kept for the game itself.
+      function send(s) { try { new Image().src = './favicon.png?boot=' + encodeURIComponent(String(s).slice(0, 90)) + '&t=' + (Date.now() - t0); } catch (e) {} }
+      function past(v) { try { var o = localStorage.getItem('stick-boot'); if (v) localStorage.setItem('stick-boot', v); else localStorage.removeItem('stick-boot'); return o; } catch (e) { return ''; } }
+      function reload() { var q = new URLSearchParams(location.search); q.set('r', Date.now().toString(36)); location.replace(location.pathname + '?' + q + location.hash); }
+      function watch() { clearTimeout(timer); timer = setTimeout(function () { fail('timeout'); }, 8000); }
+      function clear() { $('retry').hidden = true; $('why').textContent = ''; }
+      function fail(why, text) {
         if (done || !$('boot')) return;
-        log('fail ' + stage + ' ' + why);
-        $('why').textContent = ru ? 'Плохая связь с игрой. Попробуй Wi‑Fi или переключи VPN.' : 'Poor connection to the game. Try Wi‑Fi or toggle your VPN.';
+        clearTimeout(timer);
+        // A dead network swallows this report too, so it is kept and sent with the next successful start.
+        past('fail ' + stage + ' ' + why); send('fail ' + stage + ' ' + why);
+        if (text) { done = true; $('why').textContent = text; return; }
+        var again = window.boot.retry;
+        $('why').textContent = again
+          ? (ru ? 'Связь оборвалась, пробую ещё. Не выходит? Смени сеть или переключи VPN.' : 'Connection lost, still trying. No luck? Switch the network or your VPN.')
+          : (ru ? 'Плохая связь с игрой. Попробуй Wi‑Fi или переключи VPN.' : 'Poor connection to the game. Try Wi‑Fi or toggle your VPN.');
         $('retry').textContent = ru ? 'Повторить' : 'Retry';
         $('retry').hidden = false;
-        $('retry').onclick = again;
+        $('retry').onclick = function () { if (!again) { reload(); return; } clear(); watch(); again(); };
       }
-      window.boot = { log: log, fail: fail, done: function () { done = true; log('ok'); try { sessionStorage.removeItem('stick-retry'); } catch (e) {} } };
-      window.addEventListener('error', function (e) {
-        if (done) return;
-        if (e.target && e.target.tagName === 'SCRIPT') {
-          // A cached page may point to a script that no longer exists: reload once with a fresh address.
-          var seen = '1';
-          try { seen = sessionStorage.getItem('stick-retry'); sessionStorage.setItem('stick-retry', '1'); } catch (x) {}
-          if (seen) fail('script'); else again();
-        } else if (e.message) log('error ' + e.message);
-      }, true);
-      setTimeout(function () { fail('timeout'); }, 14000);
+      window.boot = {
+        log: function (s) { stage = s; }, fail: fail,
+        // Bytes are coming: a slow network is not a dead one.
+        alive: function () { if (!done) { if (!$('retry').hidden) clear(); watch(); } },
+        done: function () { done = true; clearTimeout(timer); var o = past(''); send('ok ' + stage + (o ? ', before: ' + o : '')); }
+      };
+      window.addEventListener('error', function (e) { if (!done && e.message) { stage = 'error ' + e.message; send(stage); } });
+      watch();
       try { window.TelegramWebviewProxy.postEvent('web_app_ready', '{}'); } catch (e) {}
-      log('html');
     })();
   </script>
   <script type="module" src="/src/main.ts"></script>
