@@ -41,9 +41,11 @@ export class Bot {
       // 403: the user blocked the bot, nothing to report.
       if (j.error_code !== 403) console.error(method, j.error_code, j.description);
     } catch (e) {
-      const code = ((e as Error).cause as { code?: string } | undefined)?.code ?? (e as Error).name;
+      const cause = (e as Error).cause as { code?: string; message?: string } | undefined, code = cause?.code ?? (e as Error).name;
       // The request never left this machine, so repeating it cannot send anything twice.
-      if (tries > 1 && method !== 'getUpdates' && /CONNECT|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ENETUNREACH/.test(code)) { await sleep(this.pause); return this.call(method, body, tries - 1); }
+      // A handshake cut by a proxy fails at once and often works the next moment, so it costs half a try and a short pause.
+      const cut = /before secure TLS connection/.test(cause?.message ?? '');
+      if (tries > 1 && (cut || (method !== 'getUpdates' && /CONNECT_TIMEOUT|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ENETUNREACH/.test(code)))) { await sleep(cut ? this.pause / 8 : this.pause); return this.call(method, body, tries - (cut ? 0.5 : 1)); }
       console.error(new Date().toISOString().slice(0, 16), method, code);
     }
     return null;

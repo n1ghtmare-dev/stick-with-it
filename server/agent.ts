@@ -46,7 +46,7 @@ async function link() {
           buf = buf.slice(i + 2);
           if (!line.startsWith('data: ')) continue;
           const c = JSON.parse(line.slice(6)) as Call;
-          if (c.news) void bot.news(c.news).then((ok) => post({ op: 'ack', n: c.n, ok }, 3));
+          if (c.news) void bot.news(c.news).then((ok) => { console.log(ok ? 'news sent' : 'news postponed', new Date().toISOString().slice(0, 16)); return post({ op: 'ack', n: c.n, ok }, 3); });
           else void bot.challenge(c.to, c.from, c.code, c.waiting, c.ru).then((ok) => post({ op: 'ack', n: c.n, ok }));
         }
       }

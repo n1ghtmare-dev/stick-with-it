@@ -64,6 +64,10 @@ test('an answer survives a short loss of connection, but is never sent twice', a
   globalThis.fetch = (async (...a: Parameters<typeof fetch>) => { if (fails-- > 0) throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'UND_ERR_CONNECT_TIMEOUT' } }); return ok(...a); }) as typeof fetch;
   await say('/help');
   assert.equal(calls.length, 1);
+  let cuts = 7;
+  globalThis.fetch = (async (...a: Parameters<typeof fetch>) => { if (cuts-- > 0) throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNRESET', message: 'Client network socket disconnected before secure TLS connection was established' } }); return ok(...a); }) as typeof fetch;
+  await say('/help');
+  assert.equal(calls.length, 2, 'a cut handshake is repeated');
   let sent = 0;
   globalThis.fetch = (async () => { sent++; throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNRESET' } }); }) as typeof fetch;
   await say('/help');
