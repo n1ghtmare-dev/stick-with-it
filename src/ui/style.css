@@ -28,6 +28,8 @@ button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
 .screen { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; padding: calc(var(--top) + 14px) 16px calc(var(--bottom) + 18px); pointer-events: auto; animation: fade .22s; }
 .screen.clear { pointer-events: none; }
 .screen.clear > * { pointer-events: auto; }
+/* Hints and counters must never swallow a pull that starts on them. */
+.screen.clear > :is(.hud, .teach, .metres, .grow) { pointer-events: none; }
 .shade { background: rgba(8, 24, 31, .6); }
 .solid { background: linear-gradient(#17404a, #0e2832); }
 .center { justify-content: center; }
