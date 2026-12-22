@@ -77,7 +77,7 @@ export function climbChunk(i: number, seed: number): Builder {
     const x = side * (90 + r() * 230), k = r(), safe = 1 - hard;
     if (k < 0.34 + safe * 0.2) {
       const h = 90 + r() * 190;
-      const o = b.isle(x, y, 190 + r() * 130, h, { mat: bio === 2 && r() < 0.5 ? ICE : 0, patch: r() < 0.2 + hard * 0.5 ? [[side > 0 ? 'r' : 'l', 0, 1, SPIKE], ['b', 0.1, 0.9, SPIKE]] : [] });
+      const o = b.isle(x, y, 190 + r() * 130, h, { mat: bio === 2 && r() < 0.5 ? ICE : 0, patch: r() < (i ? 0.2 + hard * 0.5 : 0) ? [[side > 0 ? 'r' : 'l', 0, 1, SPIKE], ['b', 0.1, 0.9, SPIKE]] : [] });
       if (r() < hard * 0.45) b.crawler(o, 70 + hard * 60, r());
       if (bio === 1 && r() < 0.4) b.mush(x, y - h / 2 + 8, -side * 8);
     } else if (k < 0.62) b.crumble(x, y, 180);

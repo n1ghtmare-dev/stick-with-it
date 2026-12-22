@@ -7,3 +7,6 @@ art/_work/
 !.env.example
 *.log
 .DS_Store
+server-dist/
+server/data/
+promo/

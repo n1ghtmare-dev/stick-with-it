@@ -1,0 +1,130 @@
+/** Telegram bot: greeting, duel invitations and source statistics. Long polling, no webhook. */
+import { readFile } from 'node:fs/promises';
+import { cleanName } from './auth.ts';
+
+const GAME = 'https://indigosmart.ru/stick/', BOT = 'stickswithit_bot';
+interface Msg { chat: { id: number; type: string }; from?: { id: number; first_name: string; last_name?: string; language_code?: string }; text?: string }
+type Button = { text: string; web_app?: { url: string }; url?: string };
+interface Reply<T> { ok: boolean; result: T; error_code?: number; description?: string; parameters?: { retry_after?: number } }
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+export interface Stats { users: number; fresh: number; active: number; duels: number; sources: [string, number][] }
+/** What the bot needs from the outside world. */
+export interface Backend {
+  touch(id: string, name: string, lang: string, src: string): void;
+  stats(): Promise<Stats | null>;
+  admin(): string;
+  setAdmin(id: string): void;
+}
+export const isRu = (lang: string) => /^(ru|uk|be|kk|ky|uz|tg|hy|az)/.test(lang);
+
+export class Bot {
+  private token: string; private api: Backend; private claim: string;
+  constructor(token: string, api: Backend, claim: string) { this.token = token; this.api = api; this.claim = claim; }
+
+  private async call<T>(method: string, body: object | FormData = {}): Promise<T | null> {
+    const form = body instanceof FormData;
+    try {
+      const r = await fetch(`https://api.telegram.org/bot${this.token}/${method}`, {
+        method: 'POST', headers: form ? {} : { 'Content-Type': 'application/json' }, body: form ? body : JSON.stringify(body), signal: AbortSignal.timeout(65000),
+      });
+      const j = await r.json() as Reply<T>;
+      if (j.ok) return j.result;
+      if (j.error_code === 429) await sleep((j.parameters?.retry_after ?? 3) * 1000);
+      // 403: the user blocked the bot, nothing to report.
+      if (j.error_code !== 403) console.error(method, j.error_code, j.description);
+    } catch (e) { console.error(method, (e as Error).name); }
+    return null;
+  }
+
+  async start() {
+    const cmd = (ru: boolean) => [
+      { command: 'start', description: ru ? 'Играть' : 'Play' },
+      { command: 'duel', description: ru ? 'Дуэль с другом' : 'Duel a friend' },
+      { command: 'help', description: ru ? 'Как играть' : 'How to play' },
+    ];
+    await this.call('setMyCommands', { commands: cmd(false) });
+    await this.call('setMyCommands', { commands: cmd(true), language_code: 'ru' });
+    let offset = 0;
+    for (;;) {
+      const list = await this.call<{ update_id: number; message?: Msg }[]>('getUpdates', { offset, timeout: 50, allowed_updates: ['message'] });
+      if (!list) { await sleep(3000); continue; }
+      for (const u of list) {
+        offset = u.update_id + 1;
+        try { if (u.message) await this.onMessage(u.message); } catch (e) { console.error('update', e); }
+      }
+    }
+  }
+
+  async onMessage(m: Msg) {
+    if (!m.from || m.chat.type !== 'private') return;
+    const id = String(m.from.id), [cmd, arg = ''] = (m.text ?? '').split(/\s+/), isStart = cmd === '/start';
+    const invite = isStart && /^d_[A-Z0-9]{6}$/.test(arg) ? arg.slice(2) : '';
+    const src = invite ? 'friend' : isStart && /^[a-z0-9-]{1,24}$/.test(arg) ? arg : '';
+    const name = cleanName(m.from.first_name), lang = m.from.language_code ?? 'en', ru = isRu(lang), admin = this.api.admin();
+    this.api.touch(id, name, lang, src);
+
+    if (isStart && this.claim && arg === `admin_${this.claim}` && (!admin || admin === id)) {
+      this.api.setAdmin(id);
+      await this.send(id, 'Готово, ты админ. Команда /stats покажет, откуда приходят игроки.');
+    } else if (cmd === '/stats' && id === admin) await this.send(id, this.report(await this.api.stats()));
+    else if (invite) {
+      await this.send(id, ru
+        ? '⚔️ <b>Тебя вызвали на дуэль!</b>\n\nОдна башня, двое липких и жижа снизу. Кто продержится дольше, тот и победил.'
+        : '⚔️ <b>You have been challenged!</b>\n\nOne tower, two sticky blobs, rising goo. The last one standing wins.',
+        [[{ text: ru ? '⚔️ Принять вызов' : '⚔️ Accept', web_app: { url: `${GAME}?room=${invite}` } }]]);
+    } else if (cmd === '/duel') {
+      await this.send(id, ru
+        ? '⚔️ <b>Дуэль</b>\n\nОтправь ссылку другу. Бой начнётся, как только он зайдёт.'
+        : '⚔️ <b>Duel</b>\n\nSend the link to a friend. The fight starts as soon as they join.',
+        [[{ text: ru ? '⚔️ Позвать друга' : '⚔️ Invite a friend', web_app: { url: `${GAME}?duel=1` } }]]);
+    } else if (cmd === '/help') {
+      await this.send(id, ru
+        ? '<b>Как играть</b>\n\n👆 Потяни назад в любом месте экрана и отпусти, как рогатку\n🧲 Капля липнет почти ко всему\n🫧 Голубой шар даёт ещё один прыжок в воздухе\n⭐ Три звезды: финиш, все капли, мало прыжков\n⚔️ В дуэли врезайся в соперника с разгона, а за 4 капли кидай кляксу'
+        : '<b>How to play</b>\n\n👆 Pull back anywhere and let go, like a slingshot\n🧲 The droplet sticks to almost anything\n🫧 A cyan bubble grants one more launch in mid-air\n⭐ Three stars: finish, all drops, few launches\n⚔️ In a duel, ram your rival at speed and throw ink for 4 drops', this.menu(ru));
+    } else await this.greet(id, name, ru);
+  }
+
+  private cover = '';
+  private async greet(id: string, name: string, ru: boolean) {
+    const caption = ru
+      ? `<b>Привет, ${esc(name)}! Это Stick With It 💧</b>\n\nТы липкая капля. Тяни, отпускай и держись за всё подряд.\n\n🏜 <b>30 уровней</b> в пяти мирах\n🌍 <b>Свободный мир</b> с кристаллами\n🧗 <b>Подъём</b> наперегонки с жижей\n⚔️ <b>Дуэль</b> с другом в реальном времени`
+      : `<b>Hi, ${esc(name)}! This is Stick With It 💧</b>\n\nYou are a sticky droplet. Pull, let go and hold on to everything.\n\n🏜 <b>30 levels</b> across five worlds\n🌍 <b>Free world</b> full of crystals\n🧗 <b>Climb</b> away from the rising goo\n⚔️ <b>Duel</b> a friend in real time`;
+    const f = new FormData();
+    for (const [k, v] of Object.entries({ chat_id: id, caption, parse_mode: 'HTML', reply_markup: JSON.stringify({ inline_keyboard: this.menu(ru) }) })) f.set(k, v);
+    // Telegram cannot download from the game host, so the picture is uploaded once and then reused by id.
+    const file = this.cover ? null : await readFile(process.env.COVER ?? './cover.jpg').catch(() => null);
+    if (!this.cover && !file) return this.send(id, caption, this.menu(ru));
+    if (file) f.set('photo', new Blob([file], { type: 'image/jpeg' }), 'cover.jpg'); else f.set('photo', this.cover);
+    const m = await this.call<{ photo: { file_id: string }[] }>('sendPhoto', f);
+    if (m) this.cover = m.photo.at(-1)!.file_id;
+    else { this.cover = ''; await this.send(id, caption, this.menu(ru)); }
+  }
+  private menu(ru: boolean): Button[][] {
+    const text = encodeURIComponent(ru ? 'Липкая капля против гравитации. Попробуй пройти!' : 'A sticky droplet versus gravity. Give it a try!');
+    return [
+      [{ text: ru ? '▶️ Играть' : '▶️ Play', web_app: { url: GAME } }],
+      [{ text: ru ? '⚔️ Дуэль с другом' : '⚔️ Duel a friend', web_app: { url: `${GAME}?duel=1` } }],
+      [{ text: ru ? '💌 Поделиться игрой' : '💌 Share the game', url: `https://t.me/share/url?url=${encodeURIComponent(`https://t.me/${BOT}?start=share`)}&text=${text}` }],
+    ];
+  }
+  private send(id: string, text: string, kb: Button[][] = []) {
+    return this.call('sendMessage', { chat_id: id, text, parse_mode: 'HTML', reply_markup: { inline_keyboard: kb } });
+  }
+
+  /** Resolves to false when the friend has never started, or has blocked, the bot. */
+  async challenge(to: string, from: string, code: string, waiting: boolean, ru: boolean): Promise<boolean> {
+    const n = `<b>${esc(from)}</b>`;
+    const text = waiting ? (ru ? `⚔️ ${n} уже в комнате и ждёт тебя!` : `⚔️ ${n} is in the room, waiting for you!`) : (ru ? `⚔️ ${n} вызывает тебя на дуэль!` : `⚔️ ${n} challenges you to a duel!`);
+    return !!await this.send(to, text, [[{ text: ru ? '⚔️ В бой' : '⚔️ Fight', web_app: { url: `${GAME}?room=${code}` } }]]);
+  }
+
+  private report(s: Stats | null) {
+    if (!s) return 'Игровой сервер сейчас не отвечает.';
+    return [
+      `<b>Игроков: ${s.users}</b>`, `Новых за сутки: ${s.fresh}`, `Активных за сутки: ${s.active}`, `Дуэлей сыграно: ${s.duels}`,
+      '', '<b>Откуда пришли</b>', ...s.sources.map(([k, n]) => `${esc(k || 'без метки')}: ${n}`),
+    ].join('\n');
+  }
+}

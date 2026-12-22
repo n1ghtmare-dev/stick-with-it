@@ -1,0 +1,58 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { Bot } from '../server/bot.ts';
+
+function setup(reject = false) {
+  const calls: { method: string; text: string; keyboard: string; photo: unknown }[] = [], seen: string[][] = [];
+  let admin = '';
+  globalThis.fetch = (async (url: string, o: { body: string | FormData }) => {
+    const method = url.split('/').pop()!, f = o.body, get = (k: string) => (f instanceof FormData ? f.get(k) : JSON.parse(f)[k]);
+    const kb = get('reply_markup');
+    calls.push({ method, text: String(get('text') ?? get('caption')), keyboard: typeof kb === 'string' ? kb : JSON.stringify(kb), photo: get('photo') });
+    const ok = !(reject && method === 'sendPhoto');
+    return { json: async () => (ok ? { ok, result: { photo: [{ file_id: 'FILE' }] } } : { ok, error_code: 400, description: 'test' }) };
+  }) as unknown as typeof fetch;
+  process.env.COVER = 'public/og.jpg';
+  const bot = new Bot('1:t', {
+    touch: (...a) => { seen.push(a); }, admin: () => admin, setAdmin: (id) => { admin = id; },
+    stats: async () => ({ users: 3, fresh: 1, active: 2, duels: 4, sources: [['tiktok', 2], ['', 1]] }),
+  }, 'secret');
+  const say = (text: string, id = 5, lang = 'ru') => bot.onMessage({ chat: { id, type: 'private' }, from: { id, first_name: 'Аня <3', language_code: lang }, text });
+  return { calls, seen, say };
+}
+
+test('start greets with a picture, remembers the source and reuses the upload', async () => {
+  const { calls, seen, say } = setup();
+  await say('/start tiktok');
+  await say('/start', 6, 'en');
+  assert.deepEqual(seen.map((s) => s[3]), ['tiktok', '']);
+  assert.match(calls[0].text, /Привет, Аня 3!/);
+  assert.match(calls[1].text, /^<b>Hi/);
+  assert.ok(calls[0].photo instanceof Blob);
+  assert.equal(calls[1].photo, 'FILE');
+  assert.match(calls[0].keyboard, /duel=1/);
+});
+
+test('greeting survives a failed picture', async () => {
+  const { calls, say } = setup(true);
+  await say('/start');
+  assert.deepEqual(calls.map((c) => c.method), ['sendPhoto', 'sendMessage']);
+});
+
+test('an invitation opens the exact room', async () => {
+  const { calls, seen, say } = setup();
+  await say('/start d_ABC234');
+  assert.match(calls[0].keyboard, /\?room=ABC234/);
+  assert.equal(seen[0][3], 'friend');
+});
+
+test('statistics are for the one who holds the claim link', async () => {
+  const { calls, say } = setup();
+  await say('/start admin_wrong');
+  await say('/start admin_secret', 7);
+  await say('/start admin_secret', 8);
+  await say('/stats', 8);
+  await say('/stats', 7);
+  assert.match(calls.at(-1)!.text, /tiktok: 2/);
+  assert.equal(calls.filter((c) => c.text.includes('tiktok: 2')).length, 1);
+});

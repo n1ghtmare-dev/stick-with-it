@@ -123,6 +123,41 @@ svg .f { fill: currentColor; stroke: none; }
 .teach .hand { display: block; width: 46px; height: 46px; margin: 0 auto 32px; border-radius: 50%; border: 4px solid #fff; background: rgba(255, 255, 255, .3); animation: pull 1.9s ease-in-out infinite; }
 @keyframes pull { 0% { transform: none; opacity: 0; } 18% { opacity: 1; transform: scale(.86); } 68%, 78% { transform: translate(-62px, 52px) scale(.86); opacity: 1; } 92%, 100% { transform: translate(-62px, 52px) scale(1.5); opacity: 0; } }
 
+/* ── duel ── */
+.btn.pink { --c: #ff4f93; --d: #b01f63; }
+.btn.small { min-height: 42px; padding: 6px 15px 8px; font-size: 16px; border-radius: 15px 17px 14px 16px; box-shadow: 0 4px 0 var(--d), inset 0 2px 0 rgba(255, 255, 255, .26); }
+.btn.small svg { width: 19px; height: 19px; }
+.how { display: grid; gap: 9px; padding: 15px 18px; border-radius: 22px 25px 21px 24px; background: rgba(0, 0, 0, .2); font-size: 16px; }
+.how p + p { color: var(--dim); display: flex; gap: 10px; align-items: center; }
+.note { color: var(--dim); text-align: center; font-size: 15px; padding: 4px 12px; }
+.dot { width: 12px; height: 12px; border-radius: 50%; background: #48666b; flex: none; }
+.dot.on { background: #6ff08a; box-shadow: 0 0 9px #6ff08a; }
+.item .x { width: 36px; height: 44px; margin-right: -10px; color: var(--dim); font-size: 23px; }
+.item { min-width: 0; }
+.item > div { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.spin { display: grid; place-content: center; height: 92px; }
+.spin svg { width: 76px; height: 76px; color: var(--gold); animation: clash 1.3s ease-in-out infinite; }
+@keyframes clash { 50% { transform: rotate(14deg) scale(1.14); } }
+.panel h2 { overflow-wrap: anywhere; }
+.versus { display: flex; align-items: center; gap: 13px; padding: 6px 16px; border-radius: 21px; background: rgba(6, 22, 29, .6); text-align: center; }
+.versus span { width: 74px; }
+.versus b { display: block; font-size: 13px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.versus i { font-style: normal; font-size: 18px; font-variant-numeric: tabular-nums; }
+.versus em { font-style: normal; font-size: 25px; color: var(--gold); white-space: nowrap; }
+.hud > .ico { flex: none; }
+.count { position: absolute; left: 0; right: 0; top: 21%; text-align: center; pointer-events: none !important; text-shadow: 0 4px 0 rgba(0, 0, 0, .3); }
+.count b { display: block; font-size: 84px; line-height: 1.05; animation: pop .35s var(--spring); }
+.count b.new, .count b.bad { font-size: 46px; }
+.count small { font-size: 20px; }
+.bad { color: #ff9ab8; }
+.ink { position: absolute; right: 16px; bottom: calc(var(--bottom) + 22px); font-size: 25px; padding-inline: 19px; }
+.ink span { font-size: 17px; }
+.ink.ready { animation: breathe .7s ease-in-out infinite; }
+.dlg { z-index: 2; pointer-events: auto !important; }
+.emotes { display: flex; justify-content: center; gap: 6px; }
+.emotes button { width: 50px; height: 50px; font-size: 27px; border-radius: 16px; background: rgba(0, 0, 0, .22); transition: transform .16s var(--spring); }
+.emotes button:active { transform: scale(1.25); }
+
 /* ── panels ── */
 .panel { width: 100%; max-width: 380px; padding: 26px 22px 24px; border-radius: 34px 38px 33px 37px; background: linear-gradient(#22565f, #173f48); box-shadow: 0 9px 0 #0c2830, 0 26px 60px rgba(0, 0, 0, .45); display: grid; gap: 15px; justify-items: stretch; text-align: center; animation: pop .46s var(--spring); }
 .panel h2 { font-size: 31px; }
@@ -147,10 +182,14 @@ svg .f { fill: currentColor; stroke: none; }
   .menu { max-width: 560px; gap: 11px; grid-template-columns: 1fr 1fr; align-items: stretch; }
   .menu .row { grid-column: 1 / -1; }
   .pair .btn, .btn.big { min-height: 56px; font-size: 18px; }
+  .menu .btn.wide:not(.big) { min-height: 56px; }
+  .menu .pair { grid-column: 1 / -1; }
+  .count { top: 14%; }
+  .count b { font-size: 60px; }
   .metres { top: 0; font-size: 42px; }
   .panel { max-width: 540px; padding: 16px 20px 18px; gap: 9px; }
   .panel.split { grid-template-columns: 1fr 1fr; }
-  .panel.split > h2, .panel.split > .stars, .panel.split > .facts, .panel.split > .huge { grid-column: 1 / -1; }
+  .panel.split > h2, .panel.split > .stars, .panel.split > .facts, .panel.split > .huge, .panel.split > .emotes { grid-column: 1 / -1; }
   .panel h2 { font-size: 23px; }
   .huge { font-size: 46px; }
   .stars { height: 78px; }

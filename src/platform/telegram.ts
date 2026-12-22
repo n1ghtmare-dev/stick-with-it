@@ -52,8 +52,12 @@ export function guardClose(on: boolean) {
   try { if (on) app?.enableClosingConfirmation(); else app?.disableClosingConfirmation(); } catch { /* old client */ }
 }
 
-export function share(text: string) {
-  const link = `https://t.me/share/url?url=${encodeURIComponent(`https://t.me/${BOT}`)}&text=${encodeURIComponent(text)}`;
+/** Signed launch data: the server uses it to recognise the player. */
+export const initData = (): string => app?.initData ?? '';
+export const startParam = (): string => app?.initDataUnsafe?.start_param ?? '';
+
+export function share(text: string, url = `https://t.me/${BOT}?start=share`) {
+  const link = `https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`;
   if (app) app.openTelegramLink(link);
   else window.open(link, '_blank', 'noopener');
 }

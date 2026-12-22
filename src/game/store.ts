@@ -12,7 +12,7 @@ export interface Save {
   climb: number; daily: [day: number, best: number];
   free: { x: number; y: number; cr: string[] };
   ach: string[]; gift: [day: number, streak: number];
-  stat: { launch: number; deaths: number; gems: number };
+  stat: { launch: number; deaths: number; gems: number; duel?: number };
 }
 const KEY = 'stick-with-it';
 const fresh = (): Save => ({
@@ -39,7 +39,7 @@ export function merge(a: Save, b: Save): Save {
     ...n, lv, own: uni(n.own, o.own), ach: uni(n.ach, o.ach), climb: Math.max(n.climb, o.climb),
     daily: n.daily[0] === o.daily[0] ? [n.daily[0], Math.max(n.daily[1], o.daily[1])] : n.daily[0] > o.daily[0] ? n.daily : o.daily,
     gift: n.gift[0] >= o.gift[0] ? n.gift : o.gift, free: { ...n.free, cr: uni(n.free.cr, o.free.cr) },
-    stat: { launch: Math.max(n.stat.launch, o.stat.launch), deaths: Math.max(n.stat.deaths, o.stat.deaths), gems: Math.max(n.stat.gems, o.stat.gems) },
+    stat: { launch: Math.max(n.stat.launch, o.stat.launch), deaths: Math.max(n.stat.deaths, o.stat.deaths), gems: Math.max(n.stat.gems, o.stat.gems), duel: Math.max(n.stat.duel ?? 0, o.stat.duel ?? 0) },
   };
 }
 
@@ -95,6 +95,8 @@ export const ACHS: Ach[] = [
   { id: 'f1', ru: 'Первый кристалл', en: 'First Crystal', dru: 'Найди кристалл в свободном мире', den: 'Find a crystal in the free world', prize: 40, ok: () => save.free.cr.length >= 1 },
   { id: 'f10', ru: 'Геолог', en: 'Geologist', dru: 'Найди 10 кристаллов', den: 'Find 10 crystals', prize: 250, ok: () => save.free.cr.length >= 10 },
   { id: 'f30', ru: 'Картограф', en: 'Cartographer', dru: 'Найди 30 кристаллов', den: 'Find 30 crystals', prize: 800, ok: () => save.free.cr.length >= 30 },
+  { id: 'v1', ru: 'Дуэлянт', en: 'Duelist', dru: 'Победи друга в дуэли', den: 'Win a duel against a friend', prize: 50, ok: () => (save.stat.duel ?? 0) >= 1 },
+  { id: 'v10', ru: 'Гроза друзей', en: 'Friend Crusher', dru: 'Выиграй 10 дуэлей', den: 'Win 10 duels', prize: 300, ok: () => (save.stat.duel ?? 0) >= 10 },
   { id: 'd50', ru: 'Держись, друг', en: 'Hang in There', dru: 'Лопни 50 раз', den: 'Pop 50 times', prize: 50, ok: () => save.stat.deaths >= 50 },
   { id: 'l1000', ru: 'Пинг-понг', en: 'Ping-Pong', dru: 'Прыгни 1000 раз', den: 'Launch 1000 times', prize: 150, ok: () => save.stat.launch >= 1000 },
 ];

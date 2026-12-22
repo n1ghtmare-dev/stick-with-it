@@ -1,0 +1,18 @@
+import { createHmac, timingSafeEqual } from 'node:crypto';
+
+const MAX_AGE = 72 * 3600;
+export interface TgUser { id: number; first_name: string; last_name?: string; language_code?: string }
+
+/** Validates Mini App initData: https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app */
+export function verifyInit(init: string, token: string, now = Date.now() / 1000): TgUser | null {
+  if (!token) return null;
+  const q = new URLSearchParams(init), got = Buffer.from(q.get('hash') ?? '', 'hex');
+  q.delete('hash');
+  const text = [...q].map(([k, v]) => `${k}=${v}`).sort().join('\n');
+  const key = createHmac('sha256', 'WebAppData').update(token).digest(), want = createHmac('sha256', key).update(text).digest();
+  if (got.length !== want.length || !timingSafeEqual(got, want)) return null;
+  if (!(now - Number(q.get('auth_date')) < MAX_AGE)) return null;
+  try { const u = JSON.parse(q.get('user') ?? '') as TgUser; return Number.isSafeInteger(u.id) ? u : null; } catch { return null; }
+}
+
+export const cleanName = (s: string) => String(s).replace(/[\p{C}<>&]/gu, '').trim().slice(0, 24) || '???';

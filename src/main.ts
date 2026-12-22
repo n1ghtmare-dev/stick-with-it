@@ -1,7 +1,7 @@
 import './ui/style.css';
 import { Game } from './game/game.ts';
 import { loadSave, save } from './game/store.ts';
-import { initTelegram } from './platform/telegram.ts';
+import { initTelegram, startParam } from './platform/telegram.ts';
 import { UI } from './ui/ui.ts';
 
 async function boot() {
@@ -14,7 +14,9 @@ async function boot() {
   ]);
   const ui = new UI(game);
   // Newcomers land straight in the first level: the fastest way to explain the game is to play it.
-  if (save.lv.length) ui.menu(); else ui.level(0);
+  // An invitation wins over everything: somebody is waiting.
+  const q = new URLSearchParams(location.search), room = q.get('room') ?? /^d_([A-Z0-9]{6})$/.exec(startParam())?.[1] ?? '';
+  if (room || q.has('duel')) { game.playMenu(); ui.duel(room); } else if (save.lv.length) ui.menu(); else ui.level(0);
   const loop = (now: number) => { requestAnimationFrame(loop); game.frame(now); };
   requestAnimationFrame(loop);
   screen.classList.add('off');

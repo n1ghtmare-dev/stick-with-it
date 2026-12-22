@@ -1,9 +1,12 @@
 /** All menus and the HUD. Plain DOM on top of the canvas; every string here is static or numeric. */
 import { sound } from '../audio/audio.ts';
+import { INK_COST } from '../game/game.ts';
 import type { Game } from '../game/game.ts';
+import { Link } from '../net/link.ts';
+import type { Friend, Player, ServerMsg } from '../net/protocol.ts';
 import { LEVELS, PER_WORLD, WORLDS } from '../game/levels.ts';
 import { ACHS, checkAchievements, finishLevel, parOf, persist, save, starsOf, today, totalStars, unlocked } from '../game/store.ts';
-import { guardClose, haptic, setBack, setHaptics, share, userLang } from '../platform/telegram.ts';
+import { BOT, guardClose, haptic, inTelegram, initData, setBack, setHaptics, share, userLang } from '../platform/telegram.ts';
 import { BIOMES } from '../render/atlas.ts';
 import { HATS, SKINS } from '../render/blob.ts';
 
@@ -20,10 +23,16 @@ const I = {
   up: '<svg viewBox="0 0 24 24"><path d="M5.500 12.500L12 6l6.500 6.500M5.500 19L12 12.500 18.500 19" stroke-width="3.400"/></svg>',
   globe: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500"/><path d="M3.500 12h17M12 3.500c5 5 5 12 0 17M12 3.500c-5 5-5 12 0 17"/></svg>',
   send: '<svg viewBox="0 0 24 24"><path d="M20.500 4L3.500 11l6.500 2.500L13 20z M10 13.500l4-4"/></svg>',
+  swords: '<svg viewBox="0 0 24 24"><path d="M4.500 4.500l10.500 10.500M19.500 4.500L9 15M4.500 4.500h3M4.500 4.500v3M19.500 4.500h-3M19.500 4.500v3M12.500 17.500l5-5M11.500 17.500l-5-5M16 16l3.500 3.500M8 16l-3.500 3.500"/></svg>',
+  blot: '<svg viewBox="0 0 24 24"><path class="f" d="M12 3c1.600 0 1.500 2.600 3 3.100 1.600.500 3.200-1.300 4.300 0 1.100 1.400-1.200 2.700-.900 4.200.300 1.400 3.100 1.700 2.800 3.500-.300 1.700-2.900.900-3.900 2-1 1.200.400 3.700-1.200 4.500-1.500.700-2.500-1.700-4.100-1.700s-2.600 2.400-4.100 1.700c-1.600-.800-.200-3.300-1.200-4.500-1-1.100-3.600-.300-3.900-2-.300-1.800 2.500-2.100 2.800-3.500.300-1.500-2-2.800-.900-4.200 1.100-1.300 2.700.500 4.300 0 1.500-.500 1.400-3.100 3-3.100z"/></svg>',
+  ram: '<svg viewBox="0 0 24 24"><path d="M4 12h8M8 7.500L12.500 12 8 16.500M16 5v14M20 8v8" stroke-width="3.200"/></svg>',
   lock: '<svg viewBox="0 0 24 24"><rect x="5.500" y="11" width="13" height="8.500" rx="2"/><path d="M8.500 11V8a3.500 3.500 0 0 1 7 0v3"/></svg>',
 };
 const GEM = '<img src="./assets/gem.webp" alt="">', STAR = '<img src="./assets/star.webp" alt="">', CRYSTAL = '<img src="./assets/crystal.webp" alt="">';
 const WORLD_BG = ['#d98247', '#2f7560', '#4f9cc4', '#75486a', '#4f3c78'];
+const EMOTES = ['😎', '😂', '😱', '👏', '🔥'];
+/** Player names are the only foreign text in the interface. */
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const hex = (n: number) => '#' + n.toString(16).padStart(6, '0');
 
 export class UI {
@@ -34,6 +43,12 @@ export class UI {
   private lang: 'ru' | 'en' = 'en';
   private actions = new Map<string, () => void>();
   private daily = false;
+  private link: Link;
+  private friends: Friend[] | null = null;
+  private room: { code: string; you: number; players: Player[]; live: boolean; round: number; over: boolean } | null = null;
+  private score: [number, number] = [0, 0];
+  private view: 'lobby' | 'wait' | 'play' | 'end' | '' = '';
+  private count = 0;
 
   constructor(game: Game) {
     this.g = game;
@@ -46,20 +61,26 @@ export class UI {
       this.actions.get(b.dataset.a!)?.();
     });
     window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && this.g.mode !== 'menu') { if (this.g.paused) this.resume(); else this.pause(); }
+      if (e.key === 'Escape' && this.g.mode !== 'menu' && this.g.mode !== 'duel') { if (this.g.paused) this.resume(); else this.pause(); }
       if (e.key.toLowerCase() === 'r' && this.g.mode === 'level' && !this.g.paused && !this.g.sim.won) this.g.restart();
     });
     document.addEventListener('visibilitychange', () => {
       sound.suspend(document.hidden);
-      if (document.hidden && this.g.mode !== 'menu' && !this.g.paused && !this.g.sim.won && !this.g.sim.dead) this.pause();
+      if (document.hidden && this.g.mode !== 'menu' && this.g.mode !== 'duel' && !this.g.paused && !this.g.sim.won && !this.g.sim.dead) this.pause();
     });
     game.hooks = {
+      net: () => {}, duelDead: () => {},
       hud: () => this.hud(),
       win: (gems, launches, ms) => this.win(gems, launches, ms),
       climbEnd: (m, gems) => this.climbEnd(m, gems),
       toast: (ru, en) => this.toast(this.t(ru, en)),
       crystal: (n) => { this.toast(`${this.t('Кристалл', 'Crystal')} №${n}  +25`, CRYSTAL); this.achievements(); },
     };
+    game.hooks.net = (m) => this.link.send(m);
+    game.hooks.duelDead = (m) => this.link.send({ t: 'dead', m, round: this.room?.round ?? 0 });
+    this.link = new Link(() => ({ t: 'hi', init: initData(), guest: this.guest(), skin: save.skin, hat: save.hat, lang: this.lang, room: this.link.room || undefined }));
+    this.link.onMessage = (m) => this.onNet(m);
+    this.link.onStatus = () => { if (this.view === 'lobby') this.lobby(); };
     this.applySettings();
   }
 
@@ -77,6 +98,7 @@ export class UI {
     // Restart the entry animation even when one screen replaces another.
     this.screen.style.animation = 'none'; void this.screen.offsetWidth; this.screen.style.animation = '';
     this.actions = new Map(Object.entries(acts));
+    this.view = '';
     setBack(back);
   }
   toast(text: string, icon = '') {
@@ -103,6 +125,7 @@ export class UI {
       <h1 class="logo">${logo}</h1><div class="grow"></div>
       <div class="menu">
         <button class="btn blue big wide pop" data-a="play">${I.play}<span>${this.t('Играть', 'Play')}<small>${next + 1}. ${this.t(LEVELS[next].ru, LEVELS[next].en)}</small></span></button>
+        <button class="btn pink wide pop" style="animation-delay:.04s" data-a="duel">${I.swords}<span>${this.t('Дуэль с другом', 'Duel a friend')}</span></button>
         <div class="pair">
           <button class="btn pop" style="animation-delay:.06s" data-a="climb">${I.up}<span>${this.t('Подъём', 'Climb')}<small>${save.climb ? save.climb + this.t(' м', ' m') : this.t('бесконечный', 'endless')}</small></span></button>
           <button class="btn pop" style="animation-delay:.12s" data-a="free">${I.globe}<span>${this.t('Свободный<br>мир', 'Free world')}</span></button>
@@ -114,7 +137,7 @@ export class UI {
           <button class="btn teal ico pop" style="animation-delay:.3s" data-a="set" aria-label="${this.t('Настройки', 'Settings')}">${I.gear}</button>
         </div>
       </div>`, 'clear', {
-      play: () => this.level(next), climb: () => this.climbMenu(), free: () => this.free(), levels: () => this.levels(),
+      duel: () => this.duel(), play: () => this.level(next), climb: () => this.climbMenu(), free: () => this.free(), levels: () => this.levels(),
       shop: () => this.shop('skin'), ach: () => this.ach(), set: () => this.settings(() => this.menu(false)), gift: () => this.gift(),
     }, null);
   }
@@ -198,6 +221,158 @@ export class UI {
   private climb(daily: boolean) { this.daily = daily; this.g.playClimb(daily, today()); guardClose(true); this.hudScreen(); }
   private free() { this.g.playFree(); guardClose(true); this.hudScreen(); if (!save.free.cr.length) this.toast(this.t('Ищи кристаллы по стрелке', 'Follow the arrow to crystals'), CRYSTAL); }
 
+  /* ───────────── duel ───────────── */
+
+  private guest() {
+    try {
+      let g = localStorage.getItem('stick-guest');
+      if (!g) { g = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join(''); localStorage.setItem('stick-guest', g); }
+      return g;
+    } catch { return ''; }
+  }
+
+  /** Entry point: the lobby, or straight into a friend's room. */
+  duel(room = '') {
+    this.link.room = room;
+    this.link.open();
+    if (room && this.link.online) this.link.send({ t: 'join', code: room });
+    if (room) this.waiting(this.t('Заходим в комнату…', 'Entering the room…'), ''); else this.lobby();
+  }
+  private quitDuel() { this.link.send({ t: 'leave' }); this.link.room = ''; this.room = null; clearInterval(this.count); }
+
+  private lobby() {
+    const back = () => { this.quitDuel(); this.link.close(); this.friends = null; this.menu(this.g.mode !== 'menu'); }, on = this.link.online, acts: Record<string, () => void> = { back, invite: () => this.link.send({ t: 'create' }) };
+    if (this.g.mode !== 'menu') this.g.playMenu();
+    guardClose(false);
+    const rows = (this.friends ?? []).map((f, i) => {
+      acts['f' + i] = () => { this.waiting(`${this.t('Зовём', 'Calling')} ${f.name}…`, ''); this.link.send({ t: 'invite', id: f.id }); };
+      acts['x' + i] = () => this.link.send({ t: 'unfriend', id: f.id });
+      return `<div class="item"><i class="dot ${f.on ? 'on' : ''}"></i><div>${esc(f.name)}<small>${this.t('победы', 'wins')} ${f.w} : ${f.l}</small></div><button class="btn pink small" data-a="f${i}">${I.swords}${this.t('В бой', 'Fight')}</button><button class="x" data-a="x${i}" aria-label="${this.t('Удалить из друзей', 'Remove friend')}">×</button></div>`;
+    }).join('');
+    this.show(this.header(this.t('Дуэль', 'Duel')) + `<div class="scroll">
+      <div class="how"><p>${this.t('Одна башня на двоих, снизу жижа. Кто продержится дольше, берёт раунд. Играем до двух побед.', 'One tower for two, goo below. Outlast your rival to take the round. First to two wins.')}</p>
+      <p>${I.ram} ${this.t('Врежься в соперника с разгона, чтобы сбить его', 'Ram your rival at speed to knock them off')}</p><p>${I.blot} ${this.t(`Собери ${INK_COST} капли и залей ему экран кляксой`, `Collect ${INK_COST} drops and splash ink over their screen`)}</p></div>
+      <button class="btn blue big wide" data-a="invite" ${on ? '' : 'disabled'}>${I.send}${on ? this.t('Позвать друга', 'Invite a friend') : this.t('Подключаемся…', 'Connecting…')}</button>
+      ${rows ? `<h3>${this.t('Друзья', 'Friends')}</h3>${rows}` : `<p class="note">${inTelegram() ? this.t('Друг добавится сам, как только зайдёт по твоей ссылке. Потом его можно будет звать одной кнопкой.', 'A friend is added automatically once they open your link. After that you can call them with one tap.') : this.t('Открой игру в Telegram, чтобы сохранять друзей.', 'Open the game in Telegram to keep a friends list.')}</p>`}</div>`, 'solid', acts, back);
+    this.view = 'lobby';
+  }
+
+  private invite(code: string) {
+    const url = inTelegram() ? `https://t.me/${BOT}?start=d_${code}` : `${location.origin}${location.pathname}?room=${code}`;
+    share(this.t('⚔️ Вызываю тебя на дуэль в Stick With It! Жми, я уже жду.', '⚔️ I challenge you to a duel in Stick With It! Tap, I am waiting.'), url);
+  }
+  private waiting(text: string, code: string) {
+    const back = () => { this.quitDuel(); this.lobby(); };
+    this.show(`<div class="panel"><h2></h2><div class="spin">${I.swords}</div>${code ? `<p>${this.t('Отправь ссылку и не закрывай игру. Бой начнётся сам.', 'Send the link and keep the game open. The fight starts by itself.')}</p><button class="btn blue" data-a="send">${I.send}${this.t('Отправить ссылку', 'Send the link')}</button>` : ''}<button class="btn teal" data-a="back">${this.t('Отмена', 'Cancel')}</button></div>`, 'shade center', { back, send: () => this.invite(code) }, back);
+    this.screen.querySelector('h2')!.textContent = text;
+    this.view = 'wait';
+  }
+
+  private onNet(m: ServerMsg) {
+    const r = this.room;
+    switch (m.t) {
+      case 'me': case 'friends': this.friends = m.friends; if (this.view === 'lobby') this.lobby(); break;
+      case 'room': {
+        const first = !r || r.code !== m.code;
+        this.link.room = m.code;
+        this.room = { ...(first ? { live: false, round: 0, over: false } : r), code: m.code, you: m.you, players: m.players };
+        if (first && m.players.length < 2) this.waiting(this.t('Ждём соперника', 'Waiting for a rival'), m.code);
+        break;
+      }
+      case 'invited': this.toast(m.ok ? this.t('Приглашение отправлено', 'Invitation sent') : this.t('Бот не смог написать другу, отправь ссылку сам', 'The bot could not reach your friend, send the link yourself')); break;
+      case 'go': if (r) { r.live = true; r.over = false; r.round = m.round; this.score = m.score; this.round(m.seed, m.ms); } break;
+      case 'end': if (r) { r.live = false; r.over = m.over; this.score = m.score; this.roundEnd(m); } break;
+      case 'again': this.toast(this.t('Соперник хочет реванш!', 'Your rival wants a rematch!')); break;
+      case 'emo': this.toast(EMOTES[m.e] ?? '👋'); haptic('light'); break;
+      case 'left':
+        this.link.room = ''; this.room = null; clearInterval(this.count);
+        this.toast(this.t('Соперник вышел', 'Your rival has left'));
+        if (this.view === 'end') this.screen.querySelector('[data-a=again]')?.remove(); else this.lobby();
+        break;
+      case 'err':
+        this.link.room = '';
+        this.toast({ full: this.t('В комнате уже двое', 'The room is full'), gone: this.t('Эта комната уже закрыта', 'This room is closed'), auth: this.t('Открой игру заново из бота', 'Reopen the game from the bot'), wait: this.t('Подожди немного перед новым вызовом', 'Wait a little before calling again') }[m.e]);
+        this.room = null; this.lobby();
+        break;
+      default: this.g.receive(m);
+    }
+  }
+
+  private round(seed: number, ms: number) {
+    const r = this.room!, rival = r.players[1 - r.you];
+    this.g.playDuel(seed, r.you, rival, ms); guardClose(true);
+    this.toasts.textContent = '';
+    const quit = () => this.surrender();
+    this.show(`<div class="hud"><button class="btn teal ico" data-a="quit" aria-label="${this.t('Выйти', 'Leave')}">${I.home}</button><span class="grow"></span><div class="versus"><span><b id="n0"></b><i id="m0">0</i></span><em id="sc"></em><span><b id="n1"></b><i id="m1">0</i></span></div><span class="grow"></span><span class="ico"></span></div>
+      <div class="count" id="count"></div><button class="btn pink ink" id="ink" data-a="ink" disabled>${I.blot}<span id="am"></span></button>`, 'clear', { quit, ink: () => this.g.throwInk() }, quit);
+    this.view = 'play';
+    document.getElementById('n0')!.textContent = this.t('Ты', 'You');
+    document.getElementById('n1')!.textContent = rival.name;
+    const end = performance.now() + ms, box = document.getElementById('count')!;
+    let last = -1;
+    clearInterval(this.count);
+    const tick = () => {
+      const left = Math.ceil((end - performance.now()) / 1000), n = Math.min(3, left);
+      if (n === last) return;
+      last = n;
+      box.innerHTML = n > 0 ? `<b>${n}</b><small>${this.t('Потяни назад и отпусти', 'Pull back and let go')}</small>` : `<b>${this.t('Вверх!', 'Go!')}</b>`;
+      sound.play(n > 0 ? 'tap' : 'win'); haptic(n > 0 ? 'light' : 'success');
+      if (n <= 0) { clearInterval(this.count); setTimeout(() => { box.innerHTML = ''; }, 700); }
+    };
+    tick(); this.count = window.setInterval(tick, 60);
+    this.duelHud();
+  }
+  private duelHud() {
+    const g = this.g, set = (id: string, v: string) => { const e = document.getElementById(id); if (e && e.textContent !== v) e.textContent = v; }, u = this.room?.you ?? 0, unit = this.t(' м', ' m');
+    set('m0', g.metres + unit); set('m1', (g.rival?.m ?? 0) + unit); set('sc', `${this.score[u]} : ${this.score[1 - u]}`); set('am', `${Math.min(g.ammo, INK_COST)}/${INK_COST}`);
+    const b = document.getElementById('ink') as HTMLButtonElement | null;
+    if (b) { b.disabled = g.ammo < INK_COST; b.classList.toggle('ready', !b.disabled); }
+  }
+  private surrender() {
+    const back = () => { dlg.remove(); }, dlg = document.createElement('div');
+    dlg.className = 'screen shade center dlg';
+    dlg.innerHTML = `<div class="panel"><h2>${this.t('Сдаться?', 'Give up?')}</h2><button class="btn blue" data-a="stay">${this.t('Играть дальше', 'Keep playing')}</button><button class="btn teal" data-a="give">${this.t('Сдаться', 'Give up')}</button></div>`;
+    this.actions.set('stay', back);
+    this.actions.set('give', () => { this.quitDuel(); this.lobby(); });
+    this.screen.querySelector('.dlg')?.remove();
+    this.screen.append(dlg);
+  }
+
+  private roundEnd(m: Extract<ServerMsg, { t: 'end' }>) {
+    const u = this.room!.you, win = m.winner === u, rival = this.room!.players[1 - u];
+    clearInterval(this.count);
+    if (win) this.g.popRival();
+    this.duelHud();
+    sound.play(win ? 'win' : 'deny'); haptic(win ? 'success' : 'error');
+    const line = `${m.m[u]} ${this.t('м', 'm')} : ${m.m[1 - u]} ${this.t('м', 'm')}`;
+    if (!m.over) {
+      const box = document.getElementById('count');
+      this.screen.querySelector('.dlg')?.remove();
+      if (box) box.innerHTML = `<b class="${win ? 'new' : 'bad'}">${win ? this.t('Раунд твой!', 'Round won!') : this.t('Раунд проигран', 'Round lost')}</b><small>${line}</small>`;
+      return;
+    }
+    const prize = win ? 30 : 8;
+    save.drops += prize;
+    if (win) save.stat.duel = (save.stat.duel ?? 0) + 1;
+    persist();
+    setTimeout(() => {
+      if (this.room && !this.room.over) return;
+      const back = () => { this.quitDuel(); this.lobby(); }, acts: Record<string, () => void> = {
+        back, again: () => { this.link.send({ t: 'again' }); const b = this.screen.querySelector<HTMLButtonElement>('[data-a=again]')!; b.disabled = true; b.textContent = this.t('Ждём соперника…', 'Waiting…'); },
+        share: () => share(win ? this.t(`Победил в дуэли ${m.score[u]}:${m.score[1 - u]} в Stick With It. Кто следующий?`, `Won a duel ${m.score[u]}:${m.score[1 - u]} in Stick With It. Who is next?`) : this.t('Меня только что размазали в Stick With It. Отомсти за меня!', 'I just got splattered in Stick With It. Avenge me!')),
+      };
+      EMOTES.forEach((_, i) => { acts['e' + i] = () => this.link.send({ t: 'emo', e: i }); });
+      this.show(`<div class="panel split"><h2 class="${win ? 'new' : ''}">${win ? this.t('Победа!', 'Victory!') : this.t('Размазали', 'Splattered')}</h2><div class="huge">${m.score[u]} : ${m.score[1 - u]}</div>
+        <div class="facts"><span class="chip">${GEM}+${prize}</span><span class="chip" id="vs"></span></div>
+        <div class="emotes">${EMOTES.map((e, i) => `<button data-a="e${i}">${e}</button>`).join('')}</div>
+        ${this.room ? `<button class="btn blue big" data-a="again">${I.again}${this.t('Реванш', 'Rematch')}</button>` : ''}
+        <div class="pair"><button class="btn" data-a="share">${I.send}${this.t('Похвастаться', 'Share')}</button><button class="btn teal" data-a="back">${this.t('Выйти', 'Leave')}</button></div></div>`, 'shade center', acts, back);
+      document.getElementById('vs')!.textContent = `${this.t('соперник', 'rival')}: ${rival.name}`;
+      this.view = 'end';
+      this.achievements();
+    }, 1300);
+  }
+
   private hudScreen() {
     const m = this.g.mode, teach = m === 'level' && this.g.level === 0 && !save.lv[0];
     this.show(`<div class="hud"><button class="btn teal ico" data-a="pause" aria-label="${this.t('Пауза', 'Pause')}">${I.pause}</button>${m === 'level' ? `<button class="btn teal ico" data-a="again" aria-label="${this.t('Заново', 'Restart')}">${I.again}</button>` : ''}<span class="grow"></span><span class="chip" id="h1"></span><span class="chip" id="h2"></span></div>
@@ -212,6 +387,7 @@ export class UI {
   }
   private last = ['', ''];
   private hud() {
+    if (this.g.mode === 'duel') { this.duelHud(); return; }
     const g = this.g, s = g.sim, h1 = document.getElementById('h1'), h2 = document.getElementById('h2');
     if (!h1 || !h2) return;
     const a = g.mode === 'level' ? `${GEM}${s.gems}/3` : `${GEM}${s.gems}`;

@@ -1,0 +1,115 @@
+/**
+ * Duel server. Listens on localhost only; the site backend forwards /api/stick/* here.
+ * Transport: server-sent events down, small POST batches up. The hosting proxy cannot upgrade WebSockets.
+ */
+import { timingSafeEqual } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { join } from 'node:path';
+import type { ClientMsg, ServerMsg } from '../src/net/protocol.ts';
+import { Rooms } from './rooms.ts';
+import { Store } from './store.ts';
+
+const env = process.env, dir = env.DATA_DIR ?? './data', port = Number(env.PORT ?? 8017), agentKey = env.AGENT_KEY ?? '';
+const MAX_SESSIONS = 2000, RATE = 90, LINGER = 5000;
+mkdirSync(dir, { recursive: true, mode: 0o700 });
+const store = new Store(join(dir, 'db.json'));
+
+/* ───────────── bot agent: runs elsewhere because this host cannot reach Telegram ───────────── */
+
+let agent: ServerResponse | null = null, seq = 0;
+const pending = new Map<number, (ok: boolean) => void>();
+function challenge(to: string, from: string, code: string, waiting = false): Promise<boolean> {
+  if (!agent) return Promise.resolve(false);
+  const n = ++seq;
+  agent.write(`data: ${JSON.stringify({ n, to, from, code, waiting, ru: store.data.users[to]?.lang === 'ru' })}\n\n`);
+  return new Promise((ok) => {
+    const done = (v: boolean) => { clearTimeout(timer); pending.delete(n); ok(v); }, timer = setTimeout(() => done(false), 9000);
+    pending.set(n, done);
+  });
+}
+function isAgent(q: IncomingMessage) {
+  const a = Buffer.from(q.headers.authorization ?? ''), b = Buffer.from('Bearer ' + agentKey);
+  return !!agentKey && a.length === b.length && timingSafeEqual(a, b);
+}
+
+const rooms = new Rooms({ store, token: env.BOT_TOKEN ?? '', challenge });
+
+/* ───────────── player sessions ───────────── */
+
+interface Session { out: ServerResponse | null; queue: string[]; io: ReturnType<Rooms['accept']>; gone?: NodeJS.Timeout; budget: number }
+const sessions = new Map<string, Session>();
+function session(sid: string): Session | null {
+  const old = sessions.get(sid);
+  if (old) return old;
+  if (sessions.size >= MAX_SESSIONS) return null;
+  const s: Session = { out: null, queue: [], budget: RATE, io: null! };
+  s.io = rooms.accept({
+    send: (m: ServerMsg) => { const line = `data: ${JSON.stringify(m)}\n\n`; if (s.out) s.out.write(line); else if (s.queue.length < 200) s.queue.push(line); },
+    close: () => setTimeout(() => end(sid), 500),
+  });
+  sessions.set(sid, s);
+  linger(sid, s);
+  return s;
+}
+function end(sid: string) {
+  const s = sessions.get(sid);
+  if (!s) return;
+  sessions.delete(sid); clearTimeout(s.gone); s.io.close(); s.out?.end();
+}
+function linger(sid: string, s: Session) { clearTimeout(s.gone); s.gone = setTimeout(() => end(sid), LINGER); }
+
+setInterval(() => { for (const s of sessions.values()) s.budget = RATE; }, 1000);
+// Heartbeats keep proxies awake and reveal dead connections.
+setInterval(() => { for (const s of sessions.values()) s.out?.write(':\n\n'); agent?.write(':\n\n'); }, 4000);
+
+function stream(r: ServerResponse, onClose: () => void) {
+  r.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
+  r.write('retry: 700\n\n');
+  r.socket?.setNoDelay(true);
+  r.on('close', onClose); r.on('error', onClose);
+}
+async function body(q: IncomingMessage): Promise<unknown> {
+  let s = '';
+  for await (const c of q) { s += c; if (s.length > 8192) throw new Error('too large'); }
+  return JSON.parse(s);
+}
+const json = (r: ServerResponse, code: number, v: unknown = {}) => { r.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(v)); };
+
+async function handle(q: IncomingMessage, r: ServerResponse) {
+  const u = new URL(q.url ?? '/', 'http://x'), path = u.pathname.replace(/^\/api\/stick/, ''), post = q.method === 'POST';
+  if (path === '/health') return json(r, 200, { ok: true, bot: !!agent, ...rooms.size });
+
+  if (path === '/agent') {
+    if (!isAgent(q)) return json(r, 403);
+    if (!post) { agent?.end(); agent = r; return stream(r, () => { if (agent === r) agent = null; }); }
+    const m = await body(q) as { op: string; id: string; name: string; lang: string; src: string; n: number; ok: boolean };
+    if (m.op === 'touch') store.touch(String(m.id), String(m.name), String(m.lang), String(m.src));
+    if (m.op === 'ack') pending.get(m.n)?.(!!m.ok);
+    return json(r, 200, m.op === 'stats' ? store.stats() : {});
+  }
+
+  const sid = u.searchParams.get('sid') ?? '';
+  if (!/^[a-f0-9]{32}$/.test(sid)) return json(r, 400);
+  if (path === '/events' && !post) {
+    const s = session(sid);
+    if (!s) return json(r, 503);
+    clearTimeout(s.gone); s.out?.end(); s.out = r;
+    stream(r, () => { if (s.out === r) { s.out = null; linger(sid, s); } });
+    for (const line of s.queue.splice(0)) r.write(line);
+    return;
+  }
+  if (path === '/send' && post) {
+    const list = await body(q), s = sessions.get(sid);
+    if (!s) return json(r, 410);
+    if (!Array.isArray(list)) return json(r, 400);
+    for (const m of list as ClientMsg[]) { if (--s.budget < 0) break; if (m && typeof m === 'object') s.io.message(m); }
+    return json(r, 200);
+  }
+  json(r, 404);
+}
+
+createServer((q, r) => { handle(q, r).catch((e: Error) => { console.error(e.message); if (!r.headersSent) json(r, 400); }); })
+  .listen(port, '127.0.0.1', () => console.log('listening on', port));
+for (const s of ['SIGINT', 'SIGTERM'] as const) process.on(s, () => { store.flush(); process.exit(0); });
