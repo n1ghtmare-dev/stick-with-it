@@ -1,5 +1,6 @@
 /** Runtime sprite atlas: painted WebP sprites plus a few procedurally drawn ones. */
 import type { GL } from './gl.ts';
+import { art, loadPack } from '../core/pack.ts';
 import { TAU, rng } from '../core/math.ts';
 
 const SPRITES = ['barrel', 'rocket', 'saw', 'mushroom', 'cannon', 'crawler', 'gem', 'orb', 'star', 'crystal', 'chest'];
@@ -27,9 +28,8 @@ export class Atlas {
 
   static async load(gl: GL, onProgress: (p: number) => void): Promise<Atlas> {
     const a = new Atlas();
-    const total = SPRITES.length + BIOMES.length * 2;
-    let done = 0;
-    const get = (n: string) => loadImage(`./assets/${n}.webp`).then((i) => { onProgress(++done / total); return i; });
+    await loadPack(onProgress);
+    const get = (n: string) => loadImage(art(n));
     const [sprites, fills, edges] = await Promise.all([
       Promise.all(SPRITES.map(get)),
       Promise.all(BIOMES.map((b) => get('fill_' + b))),

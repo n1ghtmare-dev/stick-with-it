@@ -1,5 +1,6 @@
 /** All menus and the HUD. Plain DOM on top of the canvas; every string here is static or numeric. */
 import { sound } from '../audio/audio.ts';
+import { art } from '../core/pack.ts';
 import { INK_COST } from '../game/game.ts';
 import type { Game } from '../game/game.ts';
 import { closeRun, loadBoard, openRun } from '../net/board.ts';
@@ -34,7 +35,9 @@ const I = {
   top: '<svg viewBox="0 0 24 24"><path d="M4 20v-6h5v6M9.500 20V5h5v15M15 20v-9h5v9"/></svg>',
   lock: '<svg viewBox="0 0 24 24"><rect x="5.500" y="11" width="13" height="8.500" rx="2"/><path d="M8.500 11V8a3.500 3.500 0 0 1 7 0v3"/></svg>',
 };
-const GEM = '<img src="./assets/gem.webp" alt="">', STAR = '<img src="./assets/star.webp" alt="">', CRYSTAL = '<img src="./assets/crystal.webp" alt="">';
+const pic = (n: string) => `<img src="${art(n)}" alt="">`;
+/** Filled once the sprite pack is loaded. */
+let GEM = '', STAR = '', CRYSTAL = '';
 const WORLD_BG = ['#d98247', '#2f7560', '#4f9cc4', '#75486a', '#4f3c78'];
 const EMOTES = ['😎', '😂', '😱', '👏', '🔥'];
 /** Player names are the only foreign text in the interface. */
@@ -59,6 +62,7 @@ export class UI {
   private count = 0;
 
   constructor(game: Game) {
+    GEM = pic('gem'); STAR = pic('star'); CRYSTAL = pic('crystal');
     this.g = game;
     this.toasts.id = 'toasts';
     this.root.append(this.screen, this.toasts);
@@ -129,7 +133,7 @@ export class UI {
     const next = this.nextLevel(), logo = ['Stick', 'With It'].map((w, j) => [...w].map((c, i) => (c === ' ' ? ' ' : `<span style="animation-delay:${-(i + j * 5) * 0.23}s">${c}</span>`)).join('')).join('<br>');
     const gift = save.gift[0] !== today();
     this.show(`
-      <div class="bar">${this.wallet()}<span class="chip">${STAR}${totalStars()}</span><span class="grow"></span>${gift ? `<button class="gift" data-a="gift" aria-label="${this.t('Подарок дня', 'Daily gift')}"><img src="./assets/chest.webp" alt=""></button>` : ''}</div>
+      <div class="bar">${this.wallet()}<span class="chip">${STAR}${totalStars()}</span><span class="grow"></span>${gift ? `<button class="gift" data-a="gift" aria-label="${this.t('Подарок дня', 'Daily gift')}"><img src="${art('chest')}" alt=""></button>` : ''}</div>
       <h1 class="logo">${logo}</h1><div class="grow"></div>
       <div class="menu">
         <button class="btn blue big wide pop" data-a="play">${I.play}<span>${this.t('Играть', 'Play')}<small>${next + 1}. ${this.t(LEVELS[next].ru, LEVELS[next].en)}</small></span></button>
@@ -139,7 +143,7 @@ export class UI {
           <button class="btn pop" style="animation-delay:.12s" data-a="free">${I.globe}<span>${this.t('Свободный<br>мир', 'Free world')}</span></button>
         </div>
         <div class="row">
-          <button class="btn teal ico pop" style="animation-delay:.18s" data-a="levels" aria-label="${this.t('Уровни', 'Levels')}"><img src="./assets/star.webp" alt="" height="26"></button>
+          <button class="btn teal ico pop" style="animation-delay:.18s" data-a="levels" aria-label="${this.t('Уровни', 'Levels')}"><img src="${art('star')}" alt="" height="26"></button>
           <button class="btn teal ico pop" style="animation-delay:.22s" data-a="shop" aria-label="${this.t('Гардероб', 'Wardrobe')}">${I.shop}</button>
           <button class="btn teal ico pop" style="animation-delay:.24s" data-a="top" aria-label="${this.t('Таблица лидеров', 'Leaderboard')}">${I.top}</button>
           <button class="btn teal ico pop" style="animation-delay:.26s" data-a="ach" aria-label="${this.t('Достижения', 'Achievements')}">${I.cup}</button>
@@ -156,17 +160,17 @@ export class UI {
     const d = today(), streak = save.gift[0] === d - 1 ? Math.min(save.gift[1] + 1, 7) : 1, prize = 10 + streak * 10;
     save.gift = [d, streak]; save.drops += prize; persist();
     sound.play('crystal'); haptic('success');
-    this.show(`<div class="panel"><h2>${this.t('Подарок дня', 'Daily gift')}</h2><img src="./assets/chest.webp" alt="" style="width:150px;margin:auto" class="gift"><div class="huge">+${prize}</div>
+    this.show(`<div class="panel"><h2>${this.t('Подарок дня', 'Daily gift')}</h2><img src="${art('chest')}" alt="" style="width:150px;margin:auto" class="gift"><div class="huge">+${prize}</div>
       <p>${this.t(`День ${streak} из 7. Завтра будет больше!`, `Day ${streak} of 7. More tomorrow!`)}</p><button class="btn blue" data-a="ok">${this.t('Забрать', 'Collect')}</button></div>`, 'shade center', { ok: () => this.menu(false) }, () => this.menu(false));
   }
 
   levels() {
-    const stars = (i: number) => `<span class="st">${[0, 1, 2].map((k) => `<img src="./assets/star.webp" alt="" class="${k < starsOf(i) ? '' : 'no'}">`).join('')}</span>`;
+    const stars = (i: number) => `<span class="st">${[0, 1, 2].map((k) => `<img src="${art('star')}" alt="" class="${k < starsOf(i) ? '' : 'no'}">`).join('')}</span>`;
     const now = this.nextLevel(), acts: Record<string, () => void> = { back: () => this.menu(this.g.mode !== 'menu') };
     LEVELS.forEach((_, i) => { acts['l' + i] = () => this.level(i); });
     this.show(this.header(this.t('Уровни', 'Levels')) + `<div class="scroll">${WORLDS.map((w, k) => {
       const ids = Array.from({ length: PER_WORLD }, (_, j) => k * PER_WORLD + j);
-      return `<section class="world" style="--w:${WORLD_BG[k]};--e:url(./assets/edge_${BIOMES[k]}.webp)"><header><div><h3>${this.t(w.ru, w.en)}</h3><p>${this.t(w.subRu, w.subEn)}</p></div><span class="sum">${STAR}${ids.reduce((s, i) => s + starsOf(i), 0)}/18</span></header>
+      return `<section class="world" style="--w:${WORLD_BG[k]};--e:url(${art(`edge_${BIOMES[k]}`)})"><header><div><h3>${this.t(w.ru, w.en)}</h3><p>${this.t(w.subRu, w.subEn)}</p></div><span class="sum">${STAR}${ids.reduce((s, i) => s + starsOf(i), 0)}/18</span></header>
       <div class="grid6">${ids.map((i) => (unlocked(i) ? `<button class="lv ${i === now ? 'now' : ''}" data-a="l${i}">${i + 1}${stars(i)}</button>` : `<button class="lv" disabled aria-label="${i + 1}">${I.lock}</button>`)).join('')}</div></section>`;
     }).join('')}</div>`, 'solid', acts, acts.back);
     this.screen.querySelector('.now')?.closest('.world')?.scrollIntoView({ block: 'center' });
@@ -475,7 +479,7 @@ export class UI {
   private win(gems: number, launches: number, ms: number) {
     const i = this.g.level, par = parOf(i), mask = 1 | (gems >= 3 ? 2 : 0) | (launches <= par ? 4 : 0);
     const { reward, record } = finishLevel(i, mask, launches, Math.round(ms)), last = i === LEVELS.length - 1;
-    const st = (on: number, label: string, k: number) => `<div class="${on ? 'yes' : 'no'}"><img src="./assets/star.webp" alt="" style="animation-delay:${0.25 + k * 0.2}s">${label}</div>`;
+    const st = (on: number, label: string, k: number) => `<div class="${on ? 'yes' : 'no'}"><img src="${art('star')}" alt="" style="animation-delay:${0.25 + k * 0.2}s">${label}</div>`;
     this.show(`<div class="panel split"><h2>${last ? this.t('Ты держался до конца!', 'You stuck with it!') : this.t('Прилип!', 'Stuck it!')}</h2>
       <div class="stars">${st(1, this.t('финиш', 'finish'), 0)}${st(mask & 2, `${this.t('капли', 'drops')} ${gems}/3`, 1)}${st(mask & 4, `${this.t('прыжки', 'launches')} ${launches}/${par}`, 2)}</div>
       <div class="facts"><span class="chip">${GEM}+${reward}</span><span class="chip">&nbsp;${(ms / 1000).toFixed(1)} ${this.t('с', 's')}${record ? ` <b class="new">${this.t('рекорд', 'best')}</b>` : ''}</span></div>

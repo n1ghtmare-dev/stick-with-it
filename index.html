@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru">
+<html lang="ru" style="background:#112c36">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
@@ -9,16 +9,48 @@
   <meta property="og:title" content="Stick With It" />
   <meta property="og:description" content="Липкая капля против гравитации. Тяни, отпускай, держись!" />
   <meta property="og:image" content="https://indigosmart.ru/stick/og.jpg" />
-  <link rel="icon" href="./icon.png" />
-  <link rel="apple-touch-icon" href="./icon.png" />
-  <link rel="preload" href="./fonts/balsamiq-cyr.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="preload" href="./fonts/balsamiq-lat.woff2" as="font" type="font/woff2" crossorigin />
-  <script async src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="icon" href="./favicon.png" />
+  <!-- Nothing here may come from another host: telegram.org is unreachable in some networks and used to freeze the page. -->
 </head>
 <body>
   <canvas id="game"></canvas>
   <div id="ui"></div>
-  <div id="boot"><img src="./icon.png" alt="" /><div class="bar"><i></i></div></div>
+  <div id="boot">
+    <svg viewBox="0 0 100 100" width="128" height="128" aria-hidden="true"><path fill="#1178ff" d="M50 6c4 16 32 32 32 56a32 32 0 0 1-64 0C18 38 46 22 50 6z"/><path fill="#35dcff" d="M50 12c3 13 27 27 27 47a27 27 0 0 1-54 0c0-20 24-34 27-47z"/><circle cx="41" cy="56" r="11" fill="#fff"/><circle cx="63" cy="54" r="9" fill="#fff"/><circle cx="44" cy="57" r="5.5" fill="#0b1020"/><circle cx="65" cy="55" r="4.5" fill="#0b1020"/></svg>
+    <div class="bar"><i></i></div>
+    <p id="why"></p>
+    <button id="retry" class="btn blue" hidden></button>
+  </div>
+  <script>
+    // Runs before everything else: reports progress to our own server log and never leaves a blank screen.
+    (function () {
+      var t0 = Date.now(), done = false, stage = 'html', ru = /^(ru|uk|be|kk)/.test(navigator.language || '');
+      function $(i) { return document.getElementById(i); }
+      function log(s) { stage = s; try { new Image().src = './favicon.png?boot=' + encodeURIComponent(String(s).slice(0, 90)) + '&t=' + (Date.now() - t0); } catch (e) {} }
+      function again() { var q = new URLSearchParams(location.search); q.set('r', Date.now().toString(36)); location.replace(location.pathname + '?' + q + location.hash); }
+      function fail(why) {
+        if (done || !$('boot')) return;
+        log('fail ' + stage + ' ' + why);
+        $('why').textContent = ru ? 'Плохая связь с игрой. Попробуй Wi‑Fi или переключи VPN.' : 'Poor connection to the game. Try Wi‑Fi or toggle your VPN.';
+        $('retry').textContent = ru ? 'Повторить' : 'Retry';
+        $('retry').hidden = false;
+        $('retry').onclick = again;
+      }
+      window.boot = { log: log, fail: fail, done: function () { done = true; log('ok'); try { sessionStorage.removeItem('stick-retry'); } catch (e) {} } };
+      window.addEventListener('error', function (e) {
+        if (done) return;
+        if (e.target && e.target.tagName === 'SCRIPT') {
+          // A cached page may point to a script that no longer exists: reload once with a fresh address.
+          var seen = '1';
+          try { seen = sessionStorage.getItem('stick-retry'); sessionStorage.setItem('stick-retry', '1'); } catch (x) {}
+          if (seen) fail('script'); else again();
+        } else if (e.message) log('error ' + e.message);
+      }, true);
+      setTimeout(function () { fail('timeout'); }, 14000);
+      try { window.TelegramWebviewProxy.postEvent('web_app_ready', '{}'); } catch (e) {}
+      log('html');
+    })();
+  </script>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

@@ -1,4 +1,5 @@
 /** Turns a result into a 9:16 picture and opens the Telegram story editor with it. */
+import { expire } from '../core/net.ts';
 import { BOT, appLink, initData, openStory } from './telegram.ts';
 
 export interface Card { top: string; big: string; ask: string; caption: string }
@@ -38,7 +39,7 @@ export async function drawCard(c: Card): Promise<Blob> {
 }
 
 export async function postStory(c: Card): Promise<void> {
-  const r = await fetch(API, { method: 'POST', headers: { Authorization: `tma ${initData()}`, 'Content-Type': 'image/jpeg' }, body: await drawCard(c), signal: AbortSignal.timeout(20000) });
+  const r = await fetch(API, { method: 'POST', headers: { Authorization: `tma ${initData()}`, 'Content-Type': 'image/jpeg' }, body: await drawCard(c), signal: expire(20000) });
   if (!r.ok) throw new Error(`story upload ${r.status}`);
   const { id } = await r.json() as { id: string };
   openStory(`${location.origin}${API}/${id}.jpg`, `${c.caption}\n${appLink('story')}`);

@@ -1,4 +1,5 @@
 /** Connection to the duel server: server-sent events down, small POST batches up, automatic recovery. */
+import { expire } from '../core/net.ts';
 import type { ClientMsg, ServerMsg } from './protocol.ts';
 
 const BASE = '/api/stick', GAP = 45, MAX_FLYING = 4;
@@ -66,7 +67,7 @@ export class Link {
     const batch = this.queue.splice(0, 20), sid = this.sid;
     this.flying++; this.strict = !loose; this.sentAt = performance.now(); this.urgent = false;
     let pause = 0;
-    fetch(`${BASE}/send?sid=${sid}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(batch), signal: AbortSignal.timeout(loose ? 3000 : 6000) })
+    fetch(`${BASE}/send?sid=${sid}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(batch), signal: expire(loose ? 3000 : 6000) })
       .then((r) => { if (!r.ok) throw new Error(String(r.status)); })
       .catch(() => { pause = 400; if (sid === this.sid) this.queue.unshift(...batch.filter((m) => m.t !== 'n')); })
       .finally(() => setTimeout(() => { if (sid !== this.sid) return; this.flying--; if (!loose) this.strict = false; this.kick(); }, pause));
