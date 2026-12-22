@@ -30,15 +30,11 @@ export class Intro {
   readonly flight: number;
   /** Position along the route, updated by `at`. */
   x = 0; y = 0; vx = 0; vy = 0;
-  readonly center: { x: number; y: number };
-  readonly box: Bounds;
   private pts: Float64Array;
   private len: Float64Array;
   private n: number;
 
   constructor(s: Sim, startX: number, startY: number) {
-    this.box = bounds(s, startX, startY);
-    this.center = { x: (this.box.x0 + this.box.x1) / 2, y: (this.box.y0 + this.box.y1) / 2 };
     // Gems are laid along the intended way, so visiting them backwards shows the route.
     const g = s.goal!, stops = [[g.x, g.y], ...s.picks.filter((p) => p.kind === 'gem').map((p) => [p.x, p.y]).reverse(), [startX, startY]], out: number[] = [];
     const p = (i: number) => stops[clamp(i, 0, stops.length - 1)];
@@ -50,7 +46,7 @@ export class Intro {
     out.push(startX, startY);
     this.pts = Float64Array.from(out); this.n = out.length / 2; this.len = new Float64Array(this.n);
     for (let i = 1; i < this.n; i++) this.len[i] = this.len[i - 1] + Math.hypot(out[i * 2] - out[i * 2 - 2], out[i * 2 + 1] - out[i * 2 - 1]);
-    this.flight = clamp(this.len[this.n - 1] / 950, 2.2, 4.2);
+    this.flight = clamp(this.len[this.n - 1] / 820, 2.4, 4.8);
     this.at(0);
   }
   get total() { return POP + this.flight + LAND; }

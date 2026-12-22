@@ -431,9 +431,10 @@ export class Game {
     this.blob.update(dt, x, y, flying ? a.vx * k : 0, flying ? a.vy * k : 0, u >= 1 ? { x: s.nx, y: s.ny } : null, null, flying ? { x: a.vx, y: a.vy } : { x: 0.3, y: -0.2 }, a.t < POP ? 'happy' : flying ? 'fly' : 'idle');
     fx.update(step);
 
-    // The camera drifts towards the middle of the map and pulls back, so the whole way passes by.
-    const mid = Math.sin(Math.PI * u), wide = clamp(this.fit(a.box) * 1.25, 0.3, 0.85), tz = lerp(a.t < POP ? 1.05 : 1, wide, clamp(mid * 1.7, 0, 1)), r = 1 - Math.exp(-(a.fast ? 14 : 7) * dt);
-    c.x = lerp(c.x, lerp(x, a.center.x, 0.42 * mid), r); c.y = lerp(c.y, lerp(y - 60, a.center.y, 0.42 * mid), r); c.z = lerp(c.z, tz, r);
+    // Close chase: the map rushes past in pieces, it is a glimpse and not a plan. Leading keeps the view ahead open.
+    const r = 1 - Math.exp(-(a.fast ? 24 : 12) * dt), lead = flying ? 0.13 : 0, reach = Math.min(this.css.w, this.css.h) / this.baseScale() * 0.3;
+    c.x = lerp(c.x, x + clamp(a.vx * lead, -reach, reach), r); c.y = lerp(c.y, y - (flying ? 0 : 60) + clamp(a.vy * lead, -reach * 1.3, reach * 1.3), r);
+    c.z = lerp(c.z, a.t < POP ? 1.1 : 1, 1 - Math.exp(-5 * dt));
     c.vx = c.vy = 0; c.roll = damp(c.roll, clamp(-a.vx * 0.00003, -0.06, 0.06), 4, dt); c.shake = damp(c.shake, 0, 7, dt);
     this.easeSky(1 - Math.exp(-1.6 * dt));
     if (a.t >= a.total) this.endIntro();
