@@ -52,7 +52,7 @@ class Sound {
     s.connect(f).connect(g).connect(this.sfx); s.start(t, Math.random() * 0.5); s.stop(t + dur + 0.02);
   }
 
-  play(n: 'stick' | 'launch' | 'air' | 'bounce' | 'gem' | 'orb' | 'crystal' | 'die' | 'win' | 'portal' | 'cannon' | 'fire' | 'ignite' | 'boom' | 'crack' | 'crumble' | 'tap' | 'buy' | 'star' | 'deny', v = 1) {
+  play(n: 'stick' | 'launch' | 'air' | 'bounce' | 'gem' | 'orb' | 'crystal' | 'die' | 'win' | 'portal' | 'cannon' | 'fire' | 'ignite' | 'boom' | 'crack' | 'crumble' | 'tap' | 'buy' | 'star' | 'deny' | 'call' | 'heart' | 'cool' | 'laugh' | 'scream' | 'clap' | 'flame', v = 1) {
     if (!this.ctx || !this.snd) return;
     const p = 0.94 + Math.random() * 0.12, note = (i: number) => 523.25 * Math.pow(2, [0, 2, 4, 7, 9][i % 5] / 12 + Math.floor(i / 5));
     switch (n) {
@@ -79,6 +79,15 @@ class Sound {
       case 'tap': this.tone('sine', 520 * p, 330, 0.07, 0.22); break;
       case 'buy': [0, 4, 7].forEach((k, i) => this.tone('triangle', note(k), note(k), 0.3, 0.22, i * 0.06)); break;
       case 'star': this.tone('triangle', 780 + v * 260, 1100 + v * 300, 0.3, 0.3); this.tone('sine', 1560 + v * 520, 1560 + v * 520, 0.4, 0.14, 0.03); break;
+      // Rematch: a battle horn, then a heartbeat while the button burns.
+      case 'call': [0, 0.17, 0.34].forEach((at, i) => { const f = [196, 247, 392][i]; this.tone('sawtooth', f, f * 1.01, i === 2 ? 0.75 : 0.16, 0.17, at); this.tone('square', f / 2, f / 2, i === 2 ? 0.75 : 0.16, 0.1, at); }); this.hiss(260, 3200, 0.9, 0.34, 1, 'bandpass'); break;
+      case 'heart': this.tone('sine', 92, 40, 0.16, 0.7); this.tone('sine', 78, 36, 0.2, 0.55, 0.17); break;
+      // Reactions; v is the combo and pushes the pitch up.
+      case 'laugh': for (let i = 0; i < 5; i++) { const f = (430 + v * 28 - i * 34) * p; this.tone('sawtooth', f, f * 0.72, 0.085, 0.13, i * 0.105); this.tone('triangle', f * 2, f * 1.5, 0.07, 0.11, i * 0.105); } break;
+      case 'cool': [0, 2, 3, 5].forEach((k, i) => this.tone('square', note(k) / 4 * (1 + v * 0.02), note(k) / 4 * (1 + v * 0.02), 0.13, 0.1, i * 0.1)); this.hiss(6000, 3000, 0.05, 0.16, 1, 'highpass', 0.1); this.hiss(6000, 3000, 0.05, 0.16, 1, 'highpass', 0.3); this.tone('sine', 1400, 2600, 0.3, 0.12, 0.42); break;
+      case 'scream': this.tone('sawtooth', 520 + v * 30, 1500 + v * 60, 0.34, 0.15); this.tone('sawtooth', 1500 + v * 60, 260, 0.5, 0.15, 0.32); this.tone('sine', 60, 34, 0.5, 0.6); break;
+      case 'clap': for (let i = 0; i < 3; i++) this.hiss(1500 + v * 60, 900, 0.045, 0.5, 1.5, 'bandpass', i * 0.011); this.hiss(2400, 700, 0.12, 0.3, 1, 'bandpass', 0.03); break;
+      case 'flame': this.hiss(180, 2200 + v * 120, 0.5, 0.6, 1); this.hiss(2600, 300, 0.7, 0.4, 1, 'lowpass', 0.3); this.tone('sine', 70, 150 + v * 8, 0.45, 0.45); break;
       case 'deny': this.tone('square', 170, 120, 0.13, 0.12); break;
     }
   }

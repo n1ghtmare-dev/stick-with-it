@@ -14,6 +14,8 @@ import type { Card } from '../platform/story.ts';
 import { appLink, askToWrite, canStory, guardClose, haptic, inTelegram, initData, setBack, setHaptics, share, userLang } from '../platform/telegram.ts';
 import { BIOMES } from '../render/atlas.ts';
 import { HATS, SKINS } from '../render/blob.ts';
+import { act, face } from './face.ts';
+import { EMOTES, KINDS, Party } from './party.ts';
 
 const I = {
   play: '<svg viewBox="0 0 24 24"><path class="f" d="M7 4.5v15c0 1 1 1.500 1.900 1l12-7.500c.8-.500.8-1.500 0-2l-12-7.500C8 3 7 3.500 7 4.500z"/></svg>',
@@ -39,7 +41,6 @@ const pic = (n: string) => `<img src="${art(n)}" alt="">`;
 /** Filled once the sprite pack is loaded. */
 let GEM = '', STAR = '', CRYSTAL = '';
 const WORLD_BG = ['#d98247', '#2f7560', '#4f9cc4', '#75486a', '#4f3c78'];
-const EMOTES = ['😎', '😂', '😱', '👏', '🔥'];
 /** Player names are the only foreign text in the interface. */
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const hex = (n: number) => '#' + n.toString(16).padStart(6, '0');
@@ -60,12 +61,17 @@ export class UI {
   private score: [number, number] = [0, 0];
   private view: 'lobby' | 'wait' | 'play' | 'end' | '' = '';
   private count = 0;
+  private party = new Party();
+  /** Rematch: my wish, the rival's wish, and the heartbeat that goes with it. */
+  private won = false; private foe = ''; private asked = false; private called = false; private heart = 0;
+  /** Reaction combos of both players. */
+  private combo = [{ n: 0, at: 0 }, { n: 0, at: 0 }];
 
   constructor(game: Game) {
     GEM = pic('gem'); STAR = pic('star'); CRYSTAL = pic('crystal');
     this.g = game;
     this.toasts.id = 'toasts';
-    this.root.append(this.screen, this.toasts);
+    this.root.append(this.screen, this.party.frame, this.party.canvas, this.toasts);
     this.root.addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest<HTMLElement>('[data-a]');
       if (!b || (b as HTMLButtonElement).disabled) return;
@@ -111,6 +117,8 @@ export class UI {
     this.screen.style.animation = 'none'; void this.screen.offsetWidth; this.screen.style.animation = '';
     this.actions = new Map(Object.entries(acts));
     this.view = '';
+    // Fire and flying emoji belong to the result screen only.
+    this.party.stop(); clearInterval(this.heart);
     setBack(back);
   }
   toast(text: string, icon = '') {
@@ -335,14 +343,14 @@ export class UI {
         break;
       }
       case 'invited': this.toast(m.ok ? this.t('Приглашение отправлено', 'Invitation sent') : this.t('Бот не смог написать другу, отправь ссылку сам', 'The bot could not reach your friend, send the link yourself')); break;
-      case 'go': if (r) { r.live = true; r.over = false; r.round = m.round; this.score = m.score; this.round(m.seed, m.ms); } break;
+      case 'go': if (r) { this.asked = this.called = false; r.live = true; r.over = false; r.round = m.round; this.score = m.score; this.round(m.seed, m.ms); } break;
       case 'end': if (r) { r.live = false; r.over = m.over; this.score = m.score; this.roundEnd(m); } break;
-      case 'again': this.toast(this.t('Соперник хочет реванш!', 'Your rival wants a rematch!')); break;
-      case 'emo': this.toast(EMOTES[m.e] ?? '👋'); haptic('light'); break;
+      case 'again': this.called = true; this.ignite(); break;
+      case 'emo': this.react(m.e, 1); break;
       case 'left':
         this.link.room = ''; this.room = null; clearInterval(this.count);
         this.toast(this.t('Соперник вышел', 'Your rival has left'));
-        if (this.view === 'end') this.screen.querySelector('[data-a=again]')?.remove(); else this.lobby();
+        if (this.view === 'end') { this.called = false; this.party.blaze(false); clearInterval(this.heart); this.screen.querySelector('.panel')?.classList.remove('called'); this.screen.querySelector('[data-a=again]')?.remove(); this.title(); } else this.lobby();
         break;
       case 'err':
         this.link.room = '';
@@ -413,22 +421,83 @@ export class UI {
     setTimeout(() => {
       if (this.room && !this.room.over) return;
       const back = () => { this.quitDuel(); this.lobby(); }, acts: Record<string, () => void> = {
-        back, again: () => { this.link.send({ t: 'again' }); const b = this.screen.querySelector<HTMLButtonElement>('[data-a=again]')!; b.disabled = true; b.textContent = this.t('Ждём соперника…', 'Waiting…'); },
+        back, again: () => {
+          this.asked = true;
+          this.link.send({ t: 'again' }, true);
+          this.party.blaze(false); clearInterval(this.heart);
+          const b = this.screen.querySelector<HTMLButtonElement>('[data-a=again]')!;
+          b.disabled = true; b.classList.remove('lit'); b.classList.add('wait');
+          b.textContent = this.called ? this.t('Погнали!', 'Here we go!') : this.t('Ждём ответа…', 'Waiting for an answer…');
+          sound.play(this.called ? 'fire' : 'ignite'); haptic('heavy');
+        },
         story: () => this.story({ top: this.t('Победа в дуэли', 'Duel won'), big: `${m.score[u]} : ${m.score[1 - u]}`, ask: this.t('Кто следующий?', 'Who is next?'), caption: this.t('Кто следующий? ⚔️', 'Who is next? ⚔️') }),
         share: () => share(win ? this.t(`Победил в дуэли ${m.score[u]}:${m.score[1 - u]} в Stick With It. Кто следующий?`, `Won a duel ${m.score[u]}:${m.score[1 - u]} in Stick With It. Who is next?`) : this.t('Меня только что размазали в Stick With It. Отомсти за меня!', 'I just got splattered in Stick With It. Avenge me!')),
       };
-      EMOTES.forEach((_, i) => { acts['e' + i] = () => this.link.send({ t: 'emo', e: i }); });
-      this.show(`<div class="panel split"><h2 class="${win ? 'new' : ''}">${win ? this.t('Победа!', 'Victory!') : this.t('Размазали', 'Splattered')}</h2><div class="huge">${m.score[u]} : ${m.score[1 - u]}</div>
-        <div class="facts"><span class="chip">${GEM}+${prize}</span><span class="chip" id="vs"></span></div>
+      EMOTES.forEach((_, i) => { acts['e' + i] = () => { this.link.send({ t: 'emo', e: i }, true); this.react(i, 0); }; });
+      const his = this.g.rival?.skin ?? SKINS[2], hat = (id: string) => (HATS.some((h) => h.id === id && id) ? this.g.gl.atlas.icon('hat_' + id) : '');
+      this.show(`<div class="panel split over"><h2 id="title"></h2>
+        <div class="ring"><div class="who" id="f0">${face(this.g.skin(), hat(save.hat), win ? 'happy' : 'sad')}<small></small></div><div class="huge">${m.score[u]}:${m.score[1 - u]}</div><div class="who" id="f1">${face(his, hat(rival.hat), win ? 'sad' : 'happy')}<small></small></div></div>
+        <div class="facts"><span class="chip">${GEM}+${prize}</span></div>
         <div class="emotes">${EMOTES.map((e, i) => `<button data-a="e${i}">${e}</button>`).join('')}</div>
-        ${this.room ? `<button class="btn blue big" data-a="again">${I.again}${this.t('Реванш', 'Rematch')}</button>` : ''}
+        ${this.room ? `<button class="btn blue big rematch" data-a="again"><span>${I.again}<em>${this.t('Реванш', 'Rematch')}</em></span></button>` : ''}
         ${win ? this.storyButton() : ''}
         <div class="pair"><button class="btn" data-a="share">${I.send}${this.t('Похвастаться', 'Share')}</button><button class="btn teal" data-a="back">${this.t('Выйти', 'Leave')}</button></div></div>`, 'shade center', acts, back);
-      document.getElementById('vs')!.textContent = `${this.t('соперник', 'rival')}: ${rival.name}`;
-      this.view = 'end';
+      document.querySelector('#f0 small')!.textContent = this.t('Ты', 'You');
+      document.querySelector('#f1 small')!.textContent = rival.name;
+      this.view = 'end'; this.won = win; this.foe = rival.name; this.asked = false;
+      this.combo.forEach((c) => { c.n = 0; });
+      this.title();
+      // The rival may have been faster than this very screen.
+      if (this.called) this.ignite();
       this.achievements();
       setTimeout(askToWrite, 1500);
     }, 1300);
+  }
+
+  private title() {
+    const h = document.getElementById('title');
+    if (!h) return;
+    h.className = this.won ? 'new' : '';
+    h.textContent = this.won ? this.t('Победа!', 'Victory!') : this.t('Размазали', 'Splattered');
+  }
+  /** The rival wants more: the whole screen catches fire until the player answers. */
+  private ignite() {
+    const p = this.screen.querySelector('.panel'), b = this.screen.querySelector('[data-a=again]'), h = document.getElementById('title');
+    if (this.view !== 'end' || this.asked || !p || !b || !h) return;
+    p.classList.add('called'); b.classList.add('lit');
+    b.querySelector('em')!.textContent = this.t('Принять вызов', 'Accept');
+    h.className = 'flame';
+    h.innerHTML = `<b>${this.t('Реванш!', 'Rematch!')}</b><small></small>`;
+    h.querySelector('small')!.textContent = this.t(`${this.foe} бросает вызов`, `${this.foe} challenges you`);
+    this.party.blaze(true, [() => document.getElementById('title'), () => this.screen.querySelector('.rematch.lit')]);
+    sound.play('call'); haptic('heavy');
+    let beats = 0;
+    clearInterval(this.heart);
+    this.heart = window.setInterval(() => {
+      // The button keeps beating, the phone calms down after a while.
+      if (++beats > 9) { clearInterval(this.heart); return; }
+      sound.play('heart'); haptic('medium');
+    }, 1100);
+  }
+
+  /** A reaction from me (0) or from the rival (1): both phones play the same scene. */
+  private react(e: number, side: 0 | 1) {
+    const kind = KINDS[e], c = this.combo[side], now = performance.now();
+    if (!kind) return;
+    c.n = now - c.at < 1600 ? c.n + 1 : 1; c.at = now;
+    const box = document.getElementById('f' + side), r = box?.getBoundingClientRect(), power = Math.min(c.n, 8), panel = this.screen.querySelector('.panel');
+    act(box, kind);
+    const shake = (cls: string) => {
+      if (cls === 'squash') { sound.play('clap', power); haptic('rigid'); }
+      panel?.classList.remove('giggle', 'groove', 'quake', 'squash', 'hot');
+      if (panel) { void (panel as HTMLElement).offsetWidth; panel.classList.add(cls); }
+    };
+    this.party.react(kind, r?.width ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : { x: side ? innerWidth - 60 : 60, y: innerHeight * 0.4 }, c.n, this.lang === 'ru' ? ['ХА', 'ХА-ХА', 'АХАХ', 'ОЙ, НЕ МОГУ'] : ['HA', 'HA-HA', 'LOL', 'I CAN’T'], shake);
+    if (kind !== 'clap') { sound.play(kind === 'fire' ? 'flame' : kind, power); haptic(kind === 'scream' ? 'heavy' : 'medium'); }
+    if (c.n % 5 === 0) {
+      const w = this.lang === 'ru' ? ['УГАР!', 'РАЗНОС!', 'ЛЕГЕНДА!', 'ОСТАНОВИСЬ!'] : ['WILD!', 'EPIC!', 'LEGEND!', 'STOP IT!'];
+      this.party.mega(w[Math.min(w.length, c.n / 5) - 1]); sound.play('win'); haptic('success');
+    }
   }
 
   private hudScreen() {
