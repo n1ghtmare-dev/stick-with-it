@@ -1,0 +1,9 @@
+node_modules/
+dist/
+art/_work/
+.shots/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store

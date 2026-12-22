@@ -1,0 +1,604 @@
+/** Runtime: fixed-step simulation, input, camera and drawing. UI talks to it through `hooks`. */
+import { TAU, clamp, damp, hash2, lerp } from '../core/math.ts';
+import { haptic } from '../platform/telegram.ts';
+import { sound } from '../audio/audio.ts';
+import { Atlas } from '../render/atlas.ts';
+import { Blob, HATS, SKINS, skinColors } from '../render/blob.ts';
+import type { Mood, Skin } from '../render/blob.ts';
+import { Effects } from '../render/fx.ts';
+import { GL, mixHex, rgba } from '../render/gl.ts';
+import type { Mesh } from '../render/gl.ts';
+import { PALETTES, terrainMesh } from '../render/terrain.ts';
+import type { Builder, Hint, Label } from './builder.ts';
+import { buildLevel } from './levels.ts';
+import { R, STEP, Sim, laserOn } from './sim.ts';
+import type { Body, SimEvent, Snapshot } from './sim.ts';
+import { persist, save } from './store.ts';
+import { CHUNK, CLIMB_CHUNK, METRE, Streamer, climbChunk, crystalPos, freeChunk, hasCrystal } from './worldgen.ts';
+
+export type Mode = 'menu' | 'level' | 'climb' | 'free';
+export interface Hooks {
+  hud(): void;
+  win(gems: number, launches: number, ms: number): void;
+  climbEnd(metres: number, gems: number): void;
+  toast(ru: string, en: string): void;
+  crystal(count: number): void;
+}
+interface LabelTex { l: Label; tex: WebGLTexture; w: number; h: number }
+const PULL = 150;
+const REGIONS: [string, string][] = [['Каньон', 'Canyon'], ['Джунгли', 'Jungle'], ['Ледник', 'Glacier'], ['Фабрика', 'Factory'], ['Космос', 'Cosmos']];
+
+export class Game {
+  gl: GL;
+  sim = new Sim();
+  mode: Mode = 'menu';
+  level = 0;
+  paused = false;
+  hooks!: Hooks;
+  lang: 'ru' | 'en' = 'en';
+  runMs = 0;
+  metres = 0;
+  deaths = 0;
+  /** Direction and distance to the nearest crystal (open world). */
+  compass = { a: 0, d: 0, on: false };
+  daily = false;
+  fps = 60;
+
+  private blob = new Blob();
+  private fx = new Effects();
+  private labels: LabelTex[] = [];
+  private hints: Hint[] = [];
+  private stream: Streamer | null = null;
+  private start: Snapshot | null = null;
+  private biome = 0;
+  private sky = { top: 0, bot: 0, glow: 0 };
+  private acc = 0; private last = 0; private time = 0; private slow = 1;
+  private cam = { x: 0, y: 0, vx: 0, vy: 0, z: 1, roll: 0, shake: 0 };
+  private css = { w: 1, h: 1 };
+  private dpr = 1; private slowFrames = 0; private goodFrames = 0;
+  private aim: { id: number; x0: number; y0: number; x: number; y: number } | null = null;
+  private av = { x: 0, y: 0, p: 0 };
+  private pre = new Float32Array(44);
+  private after = 0; private over = false;
+  private goo = 1e9;
+  private safe = { x: 0, y: 0 }; private savedAt = 0;
+  private buffered = 0;
+  private cannonKick = 0;
+  private menuT = 0;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.gl = new GL(canvas);
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    this.resize();
+    window.addEventListener('resize', () => this.resize());
+    canvas.addEventListener('pointerdown', (e) => this.down(e));
+    window.addEventListener('pointermove', (e) => { if (this.aim?.id === e.pointerId) { this.aim.x = e.clientX; this.aim.y = e.clientY; } });
+    window.addEventListener('pointerup', (e) => this.up(e));
+    window.addEventListener('pointercancel', (e) => { if (this.aim?.id === e.pointerId) this.aim = null; });
+    canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); location.reload(); });
+  }
+
+  async load(progress: (p: number) => void) { this.gl.atlas = await Atlas.load(this.gl, progress); }
+
+  resize() {
+    this.css.w = window.innerWidth; this.css.h = window.innerHeight;
+    this.gl.resize(Math.round(this.css.w * this.dpr), Math.round(this.css.h * this.dpr));
+  }
+
+  /* ───────────── modes ───────────── */
+
+  private clearWorld() {
+    for (const b of this.sim.bodies) this.freeBody(b);
+    for (const l of this.labels) this.gl.freeTexture(l.tex);
+    this.labels = []; this.hints = []; this.stream = null; this.start = null;
+    this.fx.clear(); this.blob.reset(); this.blob.size = 1;
+    this.aim = null; this.after = 0; this.over = false; this.goo = 1e9; this.runMs = 0; this.metres = 0; this.deaths = 0; this.paused = false; this.acc = 0;
+    this.compass.on = false;
+  }
+  private freeBody(b: Body) { if (b.gfx) { this.gl.freeMesh(b.gfx as Mesh); b.gfx = undefined; } this.fx.forget(b); }
+
+  private adopt(b: Builder) {
+    this.hints.push(...b.hints);
+    for (const l of b.labels) this.labels.push(this.makeLabel(l));
+  }
+
+  playMenu() {
+    this.clearWorld();
+    this.mode = 'menu';
+    const b = buildLevel(0);
+    this.sim = b.sim; this.sim.goal = null; this.sim.picks = [];
+    this.setBiome(0, true); this.focus();
+  }
+
+  playLevel(i: number) {
+    this.clearWorld();
+    this.mode = 'level'; this.level = i;
+    const b = buildLevel(i);
+    this.sim = b.sim; this.adopt(b);
+    for (let t = 0; t < 1.5 && !this.sim.at; t += STEP) this.sim.step();
+    this.sim.events.length = 0; this.sim.launches = 0;
+    this.start = this.sim.save();
+    this.setBiome(b.biome, true); this.focus();
+    this.hooks.hud();
+  }
+
+  playClimb(daily: boolean, day: number) {
+    this.clearWorld();
+    this.mode = 'climb'; this.daily = daily;
+    const seed = daily ? day * 7919 + 3 : (Math.random() * 1e9) | 0;
+    this.sim = new Sim(); this.sim.air = 1;
+    this.stream = new Streamer(this.sim, (k) => { const c = climbChunk(+k, seed); this.adopt(c); return c; });
+    this.stream.onDrop = (c) => c.sim.bodies.forEach((o) => this.freeBody(o));
+    this.stream.sync(['0', '1']);
+    this.sim.spawn(0, -30);
+    this.goo = 700;
+    this.setBiome(0, true); this.focus();
+    this.hooks.hud();
+  }
+
+  playFree() {
+    this.clearWorld();
+    this.mode = 'free';
+    this.sim = new Sim(); this.sim.air = 1;
+    const taken = new Set(save.free.cr);
+    this.stream = new Streamer(this.sim, (k) => { const [x, y] = k.split(',').map(Number), c = freeChunk(x, y, taken); this.adopt(c); return c; });
+    this.stream.onDrop = (c) => {
+      c.sim.bodies.forEach((o) => this.freeBody(o));
+      this.labels = this.labels.filter((t) => { if (!c.labels.includes(t.l)) return true; this.gl.freeTexture(t.tex); return false; });
+    };
+    this.safe = save.free.x || save.free.y ? { x: save.free.x, y: save.free.y } : { x: 0, y: -110 };
+    this.sim.spawn(this.safe.x, this.safe.y);
+    this.syncFree();
+    this.setBiome(this.localBiome(), true); this.focus();
+    this.hooks.hud();
+  }
+
+  restart() {
+    if (this.mode === 'level' && this.start) {
+      this.sim.load(this.start); this.sim.launches = 0; this.sim.gems = 0; this.sim.events.length = 0;
+      for (const b of this.sim.bodies) { b.px = b.x; b.py = b.y; b.pa = b.a; }
+      this.sim.ox = this.sim.x; this.sim.oy = this.sim.y;
+      this.runMs = 0;
+    } else if (this.mode === 'free') { this.sim.spawn(this.safe.x, this.safe.y); }
+    this.blob.reset(); this.blob.size = 1; this.aim = null; this.after = 0; this.over = false; this.acc = 0;
+    this.fx.ring(this.sim.x, this.sim.y, 60, this.color()[0]);
+    this.hooks.hud();
+  }
+
+  private localBiome() {
+    let best = this.biome, bd = 1e18;
+    for (const b of this.sim.bodies) { const d = (b.x - this.sim.x) ** 2 + (b.y - this.sim.y) ** 2; if (d < bd) { bd = d; best = b.biome; } }
+    return best;
+  }
+  private setBiome(b: number, now = false) {
+    if (b !== this.biome || now) sound.setMood(b);
+    this.biome = b;
+    if (now) this.easeSky(1);
+  }
+  private focus() { const c = this.cam; c.x = this.sim.x; c.y = this.sim.y - 80; c.vx = c.vy = 0; c.roll = 0; c.shake = 0; c.z = 0.8; }
+  private syncFree() {
+    const cx = Math.round(this.sim.x / CHUNK), cy = Math.round(this.sim.y / CHUNK), k: string[] = [];
+    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) k.push(`${cx + i},${cy + j}`);
+    this.stream!.sync(k);
+  }
+
+  skin(): Skin { return SKINS.find((s) => s.id === save.skin) ?? SKINS[0]; }
+  private color() { return skinColors(this.skin(), this.time); }
+
+  /* ───────────── input ───────────── */
+
+  private down(e: PointerEvent) {
+    sound.unlock();
+    if (this.aim || this.paused || this.mode === 'menu' || this.sim.won) return;
+    this.aim = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY };
+  }
+  private readAim() {
+    const a = this.aim, v = this.av;
+    if (!a) { v.p = 0; return v; }
+    const s = save.set.inv ? 1 : -1, dx = (a.x - a.x0) * s, dy = (a.y - a.y0) * s, l = Math.hypot(dx, dy);
+    if (l < 12) { v.p = 0; return v; }
+    // Undo the camera roll so the shot goes exactly where the finger says.
+    const c = Math.cos(-this.cam.roll), n = Math.sin(-this.cam.roll);
+    v.x = (dx * c - dy * n) / l; v.y = (dx * n + dy * c) / l; v.p = clamp((l - 12) / (PULL - 12), 0.02, 1);
+    return v;
+  }
+  private up(e: PointerEvent) {
+    if (this.aim?.id !== e.pointerId) return;
+    const v = this.readAim(), p = v.p;
+    this.aim = null;
+    if (this.paused || (p <= 0 && !this.sim.cannon)) return;
+    if (this.sim.canLaunch()) this.fire(v.x, v.y, p);
+    else if (!this.sim.dead) this.buffered = 0.14;
+    v.p = p;
+  }
+  private fire(x: number, y: number, p: number) { if (this.sim.launch(x, y, p)) { save.stat.launch++; this.flushEvents(); this.hooks.hud(); } }
+
+  /* ───────────── simulation ───────────── */
+
+  frame(now: number) {
+    const raw = this.last ? (now - this.last) / 1000 : 1 / 60;
+    this.last = now;
+    const dt = clamp(raw, 0.001, 0.05);
+    this.adapt(raw);
+    if (!this.paused) this.update(dt);
+    this.draw(dt);
+  }
+
+  /** Lowers the resolution on slow devices instead of dropping frames. */
+  private adapt(raw: number) {
+    if (raw > 0.2) return;
+    this.fps = lerp(this.fps, 1 / Math.max(raw, 0.004), 0.05);
+    if (raw > 0.0215) { this.slowFrames++; this.goodFrames = 0; } else if (++this.goodFrames > 30) this.slowFrames = Math.max(0, this.slowFrames - 1);
+    if (this.slowFrames > 50 && this.dpr > 1) { this.dpr = Math.max(1, this.dpr - 0.35); this.slowFrames = 0; this.resize(); }
+  }
+
+  private update(dt: number) {
+    const s = this.sim;
+    this.time += dt;
+    const v = this.readAim(), aiming = v.p > 0 && s.canLaunch();
+    this.slow = damp(this.slow, aiming ? (s.at || s.cannon ? 0.45 : 0.16) : 1, aiming ? 18 : 26, dt);
+    if (s.won) this.slow = damp(this.slow, 0.5, 6, dt);
+    const g = dt * this.slow;
+    if (this.mode === 'menu') this.menuPlay(dt);
+    if (!s.dead && !s.won && (s.launches > 0 || this.mode !== 'level')) this.runMs += dt * 1000;
+    this.acc += g;
+    while (this.acc >= STEP) { s.step(); this.acc -= STEP; if (s.events.length) this.flushEvents(); }
+    if (this.buffered > 0) { this.buffered -= dt; if (s.at && !s.dead) { this.buffered = 0; this.fire(v.x, v.y, 1); } }
+    this.cannonKick = damp(this.cannonKick, 0, 9, dt);
+
+    const k = this.acc / STEP, x = lerp(s.ox, s.x, k), y = lerp(s.oy, s.y, k);
+    const look = aiming ? { x: v.x, y: v.y } : s.at ? { x: Math.sin(this.time * 0.7), y: s.ny * 0.2 - 0.1 } : { x: s.vx, y: s.vy };
+    const mood: Mood = s.won ? 'happy' : aiming ? 'aim' : s.at ? 'idle' : s.vy > 900 ? 'scared' : 'fly';
+    if (s.won && s.goal) {
+      this.after += dt;
+      const q = clamp(this.after / 0.6, 0, 1), a = this.after * 13, d = 46 * (1 - q);
+      this.blob.size = 1 - q * q;
+      this.blob.update(dt, s.goal.x + Math.cos(a) * d, s.goal.y + Math.sin(a) * d, 300, 0, null, null, look, mood);
+      if (this.after > 1 && !this.over) { this.over = true; this.hooks.win(s.gems, s.launches, this.runMs); }
+    } else if (s.dead) {
+      this.after += dt; this.blob.size = 0;
+      if (this.after > (this.mode === 'climb' ? 0.9 : 0.55) && !this.over) {
+        this.over = true;
+        if (this.mode === 'climb') this.hooks.climbEnd(this.metres, s.gems); else this.restart();
+      }
+    } else {
+      this.blob.size = damp(this.blob.size, s.cannon ? 0.62 : 1, 16, dt);
+      this.blob.update(g + dt * 0.25, x, y, s.at || s.cannon ? 0 : s.vx, s.at || s.cannon ? 0 : s.vy, s.at ? { x: s.nx, y: s.ny } : null, aiming ? v : null, look, mood);
+      const moving = !s.at && !s.cannon;
+      this.fx.trailAt(x, y, moving && Math.hypot(s.vx, s.vy) > 260);
+      if (moving && Math.random() < dt * 34 && Math.hypot(s.vx, s.vy) > 480) this.fx.add(0, x, y, s.vx * 0.25, s.vy * 0.25, 0.5, 4 + Math.random() * 6, this.color()[0]);
+    }
+    for (const b of s.bodies) if (b.kind === 'rocket' && b.st === 1) {
+      const c = b.ca, n = b.sa;
+      for (let i = 0; i < 2; i++) { this.fx.spark(b.x - c * 96, b.y - n * 96, -c * 420 + (Math.random() - 0.5) * 160, -n * 420 + (Math.random() - 0.5) * 160, Math.random() < 0.5 ? 0xffb03a : 0xff5a2a, 34); }
+      this.fx.smoke(b.x - c * 100, b.y - n * 100, -c * 120, -n * 120, 0xd8c8c0, 20);
+    }
+    this.fx.update(g);
+    this.modeUpdate(g);
+    this.moveCamera(dt, x, y, aiming ? v : null);
+    this.easeSky(1 - Math.exp(-1.6 * dt));
+  }
+  private skyF = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+  /** Eases the sky towards the current biome. Float space: 8-bit easing would stall on small steps. */
+  private easeSky(m: number) {
+    const f = this.skyF, p = PALETTES[this.biome], c = [p.top, p.bot, p.glow];
+    for (let i = 0; i < 9; i++) f[i] = lerp(f[i], (c[(i / 3) | 0] >> (16 - (i % 3) * 8)) & 255, m);
+    const h = (i: number) => (Math.round(f[i]) << 16) | (Math.round(f[i + 1]) << 8) | Math.round(f[i + 2]);
+    this.sky.top = h(0); this.sky.bot = h(3); this.sky.glow = h(6);
+  }
+
+  private modeUpdate(g: number) {
+    const s = this.sim;
+    if (this.mode === 'climb') {
+      const m = Math.max(0, Math.floor((-20 - s.y) / METRE));
+      if (m > this.metres && !s.dead) { this.metres = m; this.hooks.hud(); }
+      const c = Math.max(0, Math.floor(-s.y / CLIMB_CHUNK));
+      this.stream!.sync([c - 1, c, c + 1].filter((i) => i >= 0).map(String));
+      this.setBiome(this.localBiome());
+      if (s.launches > 0) this.goo = Math.min(this.goo - (72 + Math.min(250, this.metres * 0.5)) * g, s.dead ? 1e9 : s.y + 1250);
+      if (!s.dead && s.y > this.goo - 12) {
+        s.dead = true; s.at = s.cannon = null;
+        this.onEvent({ type: 'die', x: s.x, y: s.y, nx: 0, ny: -1, v: 0 });
+      }
+      if (Math.abs(s.x) > 1100 && !s.at) { s.x = s.ox = clamp(s.x, -1100, 1100); s.vx *= -0.6; }
+    } else if (this.mode === 'free') {
+      this.syncFree();
+      const b = this.localBiome();
+      if (b !== this.biome) { this.setBiome(b); this.hooks.toast(...REGIONS[b]); }
+      if (s.at?.kind === 'solid' && !s.at.crumble && !s.at.move && !s.at.spin && !s.at.swing && s.stuckT > 0.2 && s.stuckT < 0.4) {
+        this.safe = { x: s.x, y: s.y };
+        if (this.time - this.savedAt > 6) { this.savedAt = this.time; save.free.x = Math.round(s.x); save.free.y = Math.round(s.y); persist(); }
+      }
+      if (!s.dead && s.airT > 3.4) { s.dead = true; this.onEvent({ type: 'die', x: s.x, y: s.y, nx: 0, ny: -1, v: 0 }); }
+      const cx = Math.round(s.x / CHUNK), cy = Math.round(s.y / CHUNK), c = this.compass;
+      let best = 1e18; c.on = false;
+      for (let j = -5; j <= 5; j++) for (let i = -5; i <= 5; i++) {
+        if (!hasCrystal(cx + i, cy + j) || save.free.cr.includes(`${cx + i},${cy + j}`)) continue;
+        const p = crystalPos(cx + i, cy + j), d = Math.hypot(p.x - s.x, p.y - s.y);
+        if (d < best) { best = d; c.on = true; c.d = d; c.a = Math.atan2(p.y - s.y, p.x - s.x); }
+      }
+    }
+  }
+
+  /** The title screen hero hops around on its own. */
+  private menuPlay(dt: number) {
+    this.menuT -= dt;
+    const s = this.sim;
+    if (this.menuT > 0 || !s.at) { if (s.dead) { this.menuT = 1.2; s.spawn(-90, -20); this.blob.size = 1; this.after = 0; } return; }
+    this.menuT = 1.5 + Math.random() * 1.6;
+    const home = s.bodies[0], away = s.x > home.x + 40;
+    const a = s.at !== home ? -2.25 : away ? -2 : -1.1;
+    s.launch(Math.cos(a), Math.sin(a), s.at !== home ? 1 : 0.12 + Math.random() * 0.16);
+  }
+
+  private flushEvents() { const e = this.sim.events; for (let i = 0; i < e.length; i++) this.onEvent(e[i]); e.length = 0; }
+
+  private onEvent(e: SimEvent) {
+    const fx = this.fx, [a, b] = this.color(), quiet = this.mode === 'menu', play: typeof sound.play = (n, v) => { if (!quiet) sound.play(n, v); };
+    switch (e.type) {
+      case 'stick': {
+        const p = clamp(e.v / 1200, 0, 1);
+        this.blob.kick(e.nx, e.ny, 60 + p * 460);
+        fx.splash(e.x, e.y, e.nx, e.ny, 140 + p * 520, 5 + Math.round(p * 15), a, 1.35);
+        if (e.body?.kind === 'solid') fx.stain(e.body, e.x, e.y, e.nx, e.ny, e.v, b);
+        this.cam.shake = Math.max(this.cam.shake, p * 7);
+        play('stick', p); if (!quiet) haptic(p > 0.6 ? 'medium' : 'light');
+        break;
+      }
+      case 'launch': this.blob.kick(e.nx, e.ny, -220); fx.splash(e.x - e.nx * 16, e.y - e.ny * 16, -e.nx, -e.ny, 200 + e.v * 0.32, 12, a, 0.9); play('launch', e.v / 1180); if (!quiet) haptic('soft'); break;
+      case 'air': this.blob.kick(e.nx, e.ny, -260); fx.ring(e.x, e.y, 90, 0x7df6ff, 0.35); fx.splash(e.x, e.y, -e.nx, -e.ny, 520, 14, a, 0.8); play('air'); haptic('medium'); break;
+      case 'bounce': this.blob.kick(e.nx, e.ny, 420); fx.ring(e.x, e.y, 90, 0xff8ac6, 0.4); fx.splash(e.x, e.y, e.nx, e.ny, 420, 10, a); if (e.body) e.body.tm = 0.5; play('bounce'); haptic('rigid'); break;
+      case 'gem': fx.burst(e.x, e.y, 14, 0xffc933); fx.ring(e.x, e.y, 60, 0xffe07a, 0.35); save.stat.gems++; if (this.mode === 'free') save.drops++; play('gem'); haptic('light'); this.hooks.hud(); break;
+      case 'orb': fx.ring(e.x, e.y, 110, 0x7df6ff); fx.burst(e.x, e.y, 14, 0x3fe0ff); play('orb'); haptic('soft'); break;
+      case 'crystal': {
+        fx.burst(e.x, e.y, 46, 0xff6bf0, 720); fx.ring(e.x, e.y, 260, 0xff9bff, 0.8); this.cam.shake = 12; play('crystal'); haptic('success');
+        save.free.cr.push(`${Math.round(e.x / CHUNK)},${Math.round((e.y + 190) / CHUNK)}`); save.drops += 25; persist();
+        this.hooks.crystal(save.free.cr.length); this.hooks.hud();
+        break;
+      }
+      case 'die':
+        fx.splash(e.x, e.y, e.nx, e.ny, 760, 46, a, 3); fx.splash(e.x, e.y, 0, -1, 520, 20, b, 3); fx.ring(e.x, e.y, 130, 0xffffff, 0.35);
+        for (const o of this.sim.bodies) if (o.kind === 'solid' && Math.hypot(o.x - e.x, o.y - e.y) < o.br + 60) fx.stain(o, e.x - e.nx * R, e.y - e.ny * R, e.nx, e.ny, 1300, b);
+        this.cam.shake = 16; this.after = 0; this.over = false; this.aim = null;
+        if (!quiet) { save.stat.deaths++; this.deaths++; haptic('error'); }
+        play('die'); break;
+      case 'win': this.after = 0; this.over = false; fx.ring(e.x, e.y, 220, 0xffe9a0, 0.8); fx.burst(e.x, e.y, 60, 0xffd257, 900); for (const h of [0xff5d7a, 0x5ce1ff, 0x9bf06b, 0xffd23c]) for (let i = 0; i < 12; i++) fx.add(1, e.x, e.y, (Math.random() - 0.5) * 1100, -Math.random() * 1000, 1.4, 10 + Math.random() * 8, h, 1100, 1.2); play('win'); haptic('success'); break;
+      case 'portal': fx.burst(e.x, e.y, 18, 0xb77bff, 500); fx.burst(e.nx, e.ny, 24, 0xffa04a, 600); fx.ring(e.nx, e.ny, 120, 0xffc08a); play('portal'); haptic('medium'); break;
+      case 'cannon': this.cannonKick = -0.5; play('cannon'); haptic('light'); break;
+      case 'fire': this.cannonKick = 1; this.cam.shake = 13; for (let i = 0; i < 12; i++) fx.smoke(e.x, e.y, e.nx * 260, e.ny * 260, 0xe9dff0, 30); fx.burst(e.x, e.y, 14, 0xffb04a, 600); play('fire'); haptic('heavy'); break;
+      case 'ignite': play('ignite'); haptic('medium'); break;
+      case 'boom': this.cam.shake = 20; fx.burst(e.x, e.y, 40, 0xff8a2a, 900); for (let i = 0; i < 16; i++) fx.smoke(e.x, e.y, 0, 0, 0xd8c8c0, 46); fx.debris(e.x, e.y, 14, 0xff7a1f); fx.ring(e.x, e.y, 200, 0xffd9a0, 0.5); play('boom'); haptic('heavy'); break;
+      case 'crack': play('crack'); break;
+      case 'crumble': fx.debris(e.x, e.y, 22, PALETTES[e.body!.biome].dark); fx.debris(e.x, e.y, 14, PALETTES[e.body!.biome].base); play('crumble'); break;
+    }
+  }
+
+  /* ───────────── camera ───────────── */
+
+  private baseScale() { return Math.min(this.css.w, this.css.h) / 630; }
+  private moveCamera(dt: number, x: number, y: number, aim: { x: number; y: number; p: number } | null) {
+    const c = this.cam, s = this.sim, sp = s.at || s.cannon ? 0 : Math.hypot(s.vx, s.vy);
+    const land = this.css.w > this.css.h, ax = land ? 230 : 150, ay = land ? 120 : 250;
+    let tx = x + clamp(s.at ? 0 : s.vx * 0.2, -200, 200), ty = y - 60 + clamp(s.at ? 0 : s.vy * 0.16, -160, 260);
+    if (aim) { tx += aim.x * aim.p * ax; ty += aim.y * aim.p * ay; }
+    if (s.dead) { tx = c.x; ty = c.y; }
+    if (s.won && s.goal) { tx = s.goal.x; ty = s.goal.y; }
+    if (this.mode === 'climb') tx *= 0.45;
+    if (this.mode === 'menu') { tx = 60 + Math.sin(this.time * 0.17) * 80; ty = this.css.h > this.css.w ? 60 : -60; }
+    const w = aim ? 5 : 6.5, n = Math.max(1, Math.ceil(dt / 0.01)), h = dt / n;
+    for (let i = 0; i < n; i++) {
+      c.vx += ((tx - c.x) * w * w - 2 * w * c.vx) * h; c.vy += ((ty - c.y) * w * w - 2 * w * c.vy) * h;
+      c.x += c.vx * h; c.y += c.vy * h;
+    }
+    const z = s.won ? 1.35 : 1 - clamp(sp / 1700, 0, 1) * 0.12 - (aim ? aim.p * 0.14 : 0);
+    c.z = damp(c.z, z, s.won ? 3 : 3.4, dt);
+    c.roll = damp(c.roll, this.mode === 'menu' ? Math.sin(this.time * 0.3) * 0.02 : clamp(s.at ? 0 : -s.vx * 0.00004, -0.045, 0.045), 3, dt);
+    c.shake = damp(c.shake, 0, 9, dt);
+  }
+
+  /* ───────────── drawing ───────────── */
+
+  private makeLabel(l: Label): LabelTex {
+    const cv = document.createElement('canvas'), g = cv.getContext('2d')!, text = this.lang === 'ru' ? l.ru : l.en, px = 96;
+    const font = `700 ${px}px "Balsamiq Sans", sans-serif`;
+    g.font = font;
+    cv.width = Math.ceil(g.measureText(text).width) + 40; cv.height = 150;
+    g.font = font; g.textBaseline = 'middle'; g.fillStyle = '#fff';
+    let x = 20;
+    [...text].forEach((ch, i) => { g.save(); g.translate(x, 75 + Math.sin(i * 1.7) * 5); g.rotate(Math.sin(i * 2.3) * 0.05); g.fillText(ch, 0, 0); g.restore(); x += g.measureText(ch).width; });
+    return { l, tex: this.gl.texture(cv), w: (cv.width * l.size) / px, h: (150 * l.size) / px };
+  }
+
+  private pose(b: Body, k: number) { const a = b.pa + (b.a - b.pa) * k; return { x: lerp(b.px, b.x, k), y: lerp(b.py, b.y, k), a, c: Math.cos(a), s: Math.sin(a) }; }
+
+  private draw(dt: number) {
+    const gl = this.gl, s = this.sim, c = this.cam, k = this.paused ? 1 : clamp(this.acc / STEP, 0, 1), t = this.time;
+    const zoom = this.baseScale() * this.dpr * c.z, sx = Math.sin(t * 71) * c.shake, sy = Math.cos(t * 83) * c.shake;
+    const cx = c.x + sx, cy = c.y + sy, pal = PALETTES[this.biome];
+    const vr = Math.hypot(gl.w, gl.h) / 2 / zoom, seen = (x: number, y: number, r: number) => Math.hypot(x - cx, y - cy) < vr + r;
+    gl.begin();
+    gl.drawSky(this.sky.top, this.sky.bot, this.sky.glow, c.x, c.y, t);
+    this.parallax(cx, cy, zoom, vr);
+    gl.setView(cx, cy, zoom, c.roll);
+
+    for (const w of s.wells) if (seen(w.x, w.y, w.r)) {
+      gl.sprite('glow', w.x, w.y, w.r * 2.3, w.r * 2.3, 0, rgba(pal.glow, 0.16, true));
+      for (let i = 0; i < 3; i++) { const q = 1 - ((t * 0.28 + i / 3) % 1), d = w.r * 2 * (0.35 + q * 0.65); gl.sprite('ring', w.x, w.y, d, d, 0, rgba(pal.accent, 0.2 * Math.sin(q * Math.PI), true)); }
+    }
+    for (const w of s.winds) if (seen(w.x, w.y, Math.hypot(w.w, w.h) / 2)) {
+      const a = Math.atan2(w.fy, w.fx), up = Math.abs(w.fy) > Math.abs(w.fx), L = up ? w.h : w.w, W = up ? w.w : w.h;
+      for (let i = 0; i < 26; i++) {
+        const h = hash2(i, 7), f = ((t * (0.35 + (h % 100) / 200) + (h % 977) / 977) % 1), o = ((h >>> 8) % 1000) / 1000 - 0.5, d = (f - 0.5) * L;
+        const ux = up ? 0 : Math.sign(w.fx), uy = up ? Math.sign(w.fy) : 0;
+        gl.sprite('drop', w.x + ux * d + (up ? o * W + Math.sin(t * 2 + i) * 10 : 0), w.y + uy * d + (up ? 0 : o * W), 110, 6, up ? Math.PI / 2 * Math.sign(w.fy) : a, rgba(0xeafcff, 0.42 * Math.sin(f * Math.PI)));
+      }
+    }
+    for (const l of this.labels) if (seen(l.l.x, l.l.y, l.w)) gl.image(l.tex, l.l.x, l.l.y + Math.sin(t * 1.3) * 5, l.w, l.h, l.l.rot + Math.sin(t * 0.9) * 0.012, rgba(mixHex(pal.glow, 0x6fe3ff, 0.6), 0.92));
+    for (const h of this.hints) gl.sprite('arrow', h.x + Math.cos(h.a) * Math.sin(t * 3) * 8, h.y + Math.sin(h.a) * Math.sin(t * 3) * 8, 110, 44, h.a, rgba(0xd9f3f5, 0.3));
+
+    // Terrain in passes, so neighbouring halos never darken a rim.
+    const solid: { b: Body; m: Mesh; x: number; y: number; c: number; s: number }[] = [];
+    for (const b of s.bodies) {
+      if (b.kind !== 'solid' || b.off || !seen(b.x, b.y, b.br + 60)) continue;
+      const p = this.pose(b, k);
+      if (b.crumble && b.tm > 0) { p.x += Math.sin(t * 60 + b.seed) * 3; p.y += Math.cos(t * 53) * 2; }
+      solid.push({ b, m: (b.gfx ??= terrainMesh(gl, b)) as Mesh, ...p });
+    }
+    for (const o of solid) gl.drawMesh(o.m, 0, gl.atlas.tex, o.x, o.y, o.c, o.s);
+    gl.stencil('write');
+    for (const o of solid) gl.drawMesh(o.m, 1, gl.atlas.fills[o.b.biome], o.x, o.y, o.c, o.s);
+    for (const o of solid) gl.drawMesh(o.m, 2, gl.atlas.edges[o.b.biome], o.x, o.y, o.c, o.s);
+    gl.stencil('test');
+    this.fx.drawDecals(gl);
+    gl.stencil('off');
+    for (const o of solid) gl.drawMesh(o.m, 3, gl.atlas.tex, o.x, o.y, o.c, o.s);
+
+    for (const b of s.bodies) {
+      if (b.kind === 'solid' || b.off || !seen(b.x, b.y, 140)) continue;
+      const p = this.pose(b, k);
+      if (b.kind === 'barrel') gl.sprite('barrel', p.x, p.y + Math.sin(t * 1.6 + b.seed) * 2, 162, 95, p.a);
+      else if (b.kind === 'rocket') { const j = b.st === 1 ? Math.sin(t * 90) * 2 : 0; gl.sprite('rocket', p.x + j, p.y, 200, 84, p.a); }
+      else {
+        b.tm = Math.max(0, b.tm - dt);
+        const q = Math.sin(b.tm * 34) * b.tm * 0.5, w = 184 * (1 + q * 0.6), h = 105 * (1 - q);
+        gl.sprite('mushroom', p.x + p.s * (h / 2 - 8), p.y - p.c * (h / 2 - 8), w, h, p.a);
+      }
+    }
+    for (const l of s.lasers) this.laser(l, s.t, pal.accent);
+    for (const q of s.cannons) if (seen(q.x, q.y, 120)) {
+      const o = -this.cannonKick * 22, stretch = 1 + this.cannonKick * 0.12;
+      gl.sprite('glow', q.x, q.y, 260, 260, 0, rgba(0xffb14a, 0.16 + 0.06 * Math.sin(t * 4), true));
+      if (s.cannon === q) { for (let i = 1; i < 6; i++) gl.sprite('dot', q.x + Math.cos(q.a) * (90 + i * 34), q.y + Math.sin(q.a) * (90 + i * 34), 13 - i * 1.4, 13 - i * 1.4, 0, rgba(0xffffff, 0.75 - i * 0.11)); }
+      gl.sprite('cannon', q.x + Math.cos(q.a) * o, q.y + Math.sin(q.a) * o, 158 * stretch, 81 / stretch, q.a);
+    }
+    s.portals.forEach((p, i) => { if (seen(p.x, p.y, 120)) this.vortex(p.x, p.y, 104, i % 2 ? 0xffa04a : 0xb77bff, i % 2 ? -1 : 1); });
+    if (s.goal && seen(s.goal.x, s.goal.y, 200)) {
+      this.vortex(s.goal.x, s.goal.y, 138, 0xffd257, 1);
+      gl.sprite('star', s.goal.x, s.goal.y + Math.sin(t * 2.4) * 5, 54, 52, Math.sin(t * 1.7) * 0.2);
+      if (Math.random() < dt * 14 && !this.paused) { const a = Math.random() * TAU; this.fx.spark(s.goal.x + Math.cos(a) * 80, s.goal.y + Math.sin(a) * 80, -Math.cos(a) * 130, -Math.sin(a) * 130, 0xffe08a, 16); }
+    }
+    for (const p of s.picks) {
+      if (!seen(p.x, p.y, 80)) continue;
+      const bob = Math.sin(t * 2.2 + p.id * 1.3) * 6;
+      if (p.kind === 'orb') { const pop = p.off ? 0.25 : 1; gl.sprite('glow', p.x, p.y + bob, 170 * pop, 170 * pop, 0, rgba(0x3fe0ff, 0.35, true)); gl.sprite('orb', p.x, p.y + bob, 76 * pop, 76 * pop, 0, rgba(0xffffff, p.off ? 0.35 : 1)); }
+      else if (!p.off && p.kind === 'gem') { gl.sprite('glow', p.x, p.y + bob, 104, 104, 0, rgba(0xffc933, 0.3, true)); const sq = 1 + Math.sin(t * 4 + p.id) * 0.05; gl.sprite('gem', p.x, p.y + bob, 33 * sq, 48 / sq, Math.sin(t * 1.5 + p.id) * 0.16); }
+      else if (!p.off) { gl.sprite('glow', p.x, p.y + bob, 330, 330, 0, rgba(0xff6bf0, 0.4 + 0.1 * Math.sin(t * 3), true)); gl.sprite('crystal', p.x, p.y + bob, 62, 126, Math.sin(t) * 0.08); }
+    }
+    for (const h of s.hazards) {
+      if (h.body?.off || !seen(h.x, h.y, 90)) continue;
+      if (h.kind === 'saw') { if (h.move) gl.line(h.hx, h.hy, h.hx + h.move.dx, h.hy + h.move.dy, 5, rgba(0xffffff, 0.1)); gl.sprite('glow', h.x, h.y, h.r * 3.4, h.r * 3.4, 0, rgba(0xff4a4a, 0.18, true)); gl.sprite('saw', h.x, h.y, h.r * 2.16, h.r * 2.16, h.a); }
+      else { const wob = Math.sin(t * 13 + h.ph * 9) * 0.1, up = 12; gl.sprite('crawler', h.x + Math.sin(h.a) * up, h.y - Math.cos(h.a) * up, 66 * (h.speed < 0 ? -1 : 1), 62, h.a + wob); }
+    }
+
+    const [ca] = this.color();
+    this.fx.drawTrail(gl, ca, R * 0.8);
+    if (this.aim && this.av.p > 0 && s.canLaunch() && !s.cannon) this.drawAim(ca);
+    this.blob.draw(gl, this.skin(), HATS.some((h) => h.id === save.hat) ? save.hat : '', s.charge > 0 && !s.at && !s.cannon);
+    this.fx.draw(gl);
+    if (this.goo < 1e8) this.drawGoo(cx, cy, vr, t);
+    this.overlay(s, cx, cy, zoom);
+    gl.flush();
+  }
+
+  private parallax(cx: number, cy: number, zoom: number, vr: number) {
+    const gl = this.gl, t = this.time, pal = PALETTES[this.biome];
+    for (const [f, cell, size, al, seed] of [[0.16, 620, 520, 0.2, 1], [0.34, 760, 640, 0.32, 2]] as const) {
+      const px = cx * f, py = cy * f;
+      gl.setView(px, py, zoom, this.cam.roll * f);
+      const x0 = Math.floor((px - vr) / cell), x1 = Math.ceil((px + vr) / cell), y0 = Math.floor((py - vr) / cell), y1 = Math.ceil((py + vr) / cell);
+      for (let j = y0; j <= y1; j++) for (let i = x0; i <= x1; i++) {
+        const h = hash2(i, j, seed);
+        if (h % 5 > 2) continue;
+        const w = size * (0.6 + ((h >>> 5) % 100) / 130);
+        gl.sprite('rock' + ((h >>> 3) % 4), (i + ((h >>> 9) % 100) / 130) * cell, (j + ((h >>> 14) % 100) / 130) * cell + Math.sin(t * 0.3 + h) * 8, w * (h & 1024 ? 1 : -1), w * 0.63, 0, rgba(mixHex(this.sky.top, pal.rock, 0.8), al));
+      }
+    }
+    // Drifting motes: dust, leaves, snow, embers or stars.
+    const f = 0.62, px = cx * f, py = cy * f, B = this.biome, W = vr * 2 + 100;
+    gl.setView(px, py, zoom, this.cam.roll * f);
+    const wrap = (v: number, o: number) => ((((v - o) % W) + W) % W) + o;
+    for (let i = 0; i < 44; i++) {
+      const h = hash2(i, 3, 9), s = 0.5 + (h % 100) / 100, dy = [6, 34, 74, -46, 2][B] * s, dx = [14, 22, -18, 8, 3][B] * s;
+      const x = wrap((h % 4096) + t * dx + Math.sin(t * 0.7 + i) * 24, px - W / 2), y = wrap(((h >>> 8) % 4096) + t * dy, py - W / 2);
+      if (B === 1) gl.sprite('leaf', x, y, 20 * s, 9 * s, t * s + i, rgba(i % 3 ? 0x8fe05a : 0xf6ff9a, 0.45));
+      else if (B === 2) gl.sprite('flake', x, y, 17 * s, 17 * s, t * 0.5 * s + i, rgba(0xffffff, 0.55));
+      else if (B === 4) gl.sprite('glow', x, y, 11 * s, 11 * s, 0, rgba(i % 4 ? 0xffffff : 0xffb3ff, 0.5 + 0.45 * Math.sin(t * 2 + i), true));
+      else gl.sprite('glow', x, y, 17 * s, 17 * s, 0, rgba(B === 3 ? 0xff9a4a : 0xbff0e8, B === 3 ? 0.7 : 0.35, true));
+    }
+  }
+
+  private vortex(x: number, y: number, d: number, hex: number, dir: number) {
+    const gl = this.gl, t = this.time * dir, pulse = 1 + Math.sin(this.time * 3) * 0.04;
+    gl.sprite('glow', x, y, d * 2.5, d * 2.5, 0, rgba(hex, 0.5, true));
+    gl.sprite('dot', x, y, d * 0.95 * pulse, d * 0.95 * pulse, 0, rgba(0x0d1a2c, 0.72));
+    gl.sprite('swirl', x, y, d * 1.12, d * 1.12, t * 2.6, rgba(hex));
+    gl.sprite('swirl', x, y, d * 0.76, d * 0.76, t * 4.2 + 1, rgba(mixHex(hex, 0xffffff, 0.55), 0.85));
+    gl.sprite('ring', x, y, d * 1.14 * pulse, d * 1.14 * pulse, 0, rgba(mixHex(hex, 0xffffff, 0.3), 0.9));
+  }
+
+  private laser(l: { x1: number; y1: number; x2: number; y2: number; T: number; on: number; ph: number }, t: number, hex: number) {
+    const gl = this.gl, on = laserOn(l, t), warn = !on && laserOn(l, t + 0.4), f = 1 + Math.sin(this.time * 50) * 0.14;
+    if (on) {
+      gl.line(l.x1, l.y1, l.x2, l.y2, 34 * f, rgba(0xff2a55, 0.3, true));
+      gl.line(l.x1, l.y1, l.x2, l.y2, 12 * f, rgba(0xff4a6a));
+      gl.line(l.x1, l.y1, l.x2, l.y2, 4.5, rgba(0xffffff));
+      if (!this.paused && Math.random() < 0.4) for (const [x, y] of [[l.x1, l.y1], [l.x2, l.y2]]) this.fx.spark(x, y, (Math.random() - 0.5) * 300, (Math.random() - 0.5) * 300, 0xff6a80, 13);
+    } else gl.line(l.x1, l.y1, l.x2, l.y2, warn ? 4 : 2, rgba(0xff4a6a, warn ? 0.35 + 0.35 * Math.sin(this.time * 40) : 0.16));
+    for (const [x, y] of [[l.x1, l.y1], [l.x2, l.y2]]) { gl.sprite('dot', x, y, 36, 36, 0, rgba(0x2c1d33)); gl.sprite('dot', x, y, 19, 19, 0, rgba(on ? 0xff5a78 : hex, on ? 1 : 0.5)); }
+  }
+
+  private drawAim(hex: number) {
+    const gl = this.gl, v = this.av, n = this.sim.preview(v.x, v.y, v.p, this.pre), len = this.pre.length / 2, light = mixHex(hex, 0xffffff, 0.55);
+    for (let i = 1; i < n; i++) {
+      const f = (i + (this.time * 5) % 1) / len;
+      if (f >= 1) break;
+      const a = this.pre, j = Math.min(i + 1, n - 1), q = (this.time * 5) % 1;
+      const d = lerp(13, 5, f);
+      gl.sprite('dot', lerp(a[i * 2], a[j * 2], q), lerp(a[i * 2 + 1], a[j * 2 + 1], q), d, d, 0, rgba(light, 0.9 * (1 - f)));
+    }
+    if (n < len) gl.sprite('ring', this.pre[n * 2 - 2], this.pre[n * 2 - 1], 46, 46, 0, rgba(light, 0.55));
+    const d = 58 + v.p * 34, a = Math.atan2(v.y, v.x);
+    gl.sprite('head', this.blob.x + v.x * d, this.blob.y + v.y * d, 24 + v.p * 12, 24 + v.p * 12, a, rgba(v.p >= 1 ? 0xffe07a : 0xffffff, 0.95));
+  }
+
+  private drawGoo(cx: number, cy: number, vr: number, t: number) {
+    const gl = this.gl, y = this.goo, x0 = cx - vr - 60, x1 = cx + vr + 60, bottom = cy + vr + 80;
+    if (y > bottom) return;
+    const surf = (x: number, k: number) => y + Math.sin(x * 0.011 + t * 1.9 + k) * 11 + Math.sin(x * 0.027 - t * 2.7 + k * 2) * 6 + k * 14;
+    const n = 48, w = (x1 - x0) / n;
+    for (const [k, top, bot, a] of [[-1.3, 0xff6fb0, 0xc02a8c, 0.45], [0, 0xff4d8f, 0x5a1466, 0.96]] as const)
+      for (let i = 0; i < n; i++) {
+        const a0 = x0 + i * w, a1 = a0 + w, y0 = surf(a0, k), y1 = surf(a1, k), b = Math.max(bottom, y + 40);
+        const deep = rgba(mixHex(top, bot, 1), a), mid = rgba(top, a);
+        gl.quad(a0, y0, a1, y1, a1, y1 + 260, a0, y0 + 260, mid, mid, deep, deep);
+        if (b > y + 250) gl.quad(a0, y0 + 260, a1, y1 + 260, a1, b + 260, a0, b + 260, deep);
+        if (k === 0) gl.quad(a0, y0, a1, y1, a1, y1 + 7, a0, y0 + 7, rgba(0xffc4dd));
+      }
+    for (let i = 0; i < 16; i++) { const h = hash2(i, 5), f = (t * (0.2 + (h % 50) / 160) + (h % 97) / 97) % 1, x = x0 + ((h % 1009) / 1009) * (x1 - x0), d = 8 + (h % 17); gl.sprite('dot', x, y + 230 * (1 - f) + 16, d * f, d * f, 0, rgba(0xffa9d0, 0.7)); }
+  }
+
+  /** Screen-space extras: pointer to the goal and the finger guide. */
+  private overlay(s: Sim, cx: number, cy: number, zoom: number) {
+    const gl = this.gl, u = this.dpr;
+    gl.setView(gl.w / 2, gl.h / 2, 1, 0);
+    let tx = 0, ty = 0, hex = 0xffd257, on = false;
+    if (this.mode === 'level' && s.goal && !s.won) { tx = s.goal.x; ty = s.goal.y; on = true; }
+    else if (this.mode === 'free' && this.compass.on) { tx = s.x + Math.cos(this.compass.a) * this.compass.d; ty = s.y + Math.sin(this.compass.a) * this.compass.d; hex = 0xff7bf2; on = true; }
+    if (on) {
+      const x = (tx - cx) * zoom, y = (ty - cy) * zoom, mx = gl.w / 2 - 34 * u, top = gl.h / 2 - 104 * u, bot = gl.h / 2 - 40 * u, my = y < 0 ? top : bot;
+      if (Math.abs(x) > mx || Math.abs(y) > my) {
+        const q = Math.min(mx / Math.abs(x || 1), my / Math.abs(y || 1)), a = Math.atan2(y, x), p = 1 + Math.sin(this.time * 4) * 0.08;
+        const X = gl.w / 2 + x * q, Y = gl.h / 2 + y * q;
+        gl.sprite('dot', X, Y, 38 * u * p, 38 * u * p, 0, rgba(0x0b1c26, 0.6));
+        gl.sprite('head', X + Math.cos(a) * 2 * u, Y + Math.sin(a) * 2 * u, 18 * u, 18 * u, a, rgba(hex));
+      }
+    }
+    const a = this.aim;
+    if (a && this.av.p > 0) {
+      const x0 = a.x0 * u, y0 = a.y0 * u, l = Math.hypot(a.x - a.x0, a.y - a.y0), m = Math.min(1, PULL / l), x = (a.x0 + (a.x - a.x0) * m) * u, y = (a.y0 + (a.y - a.y0) * m) * u;
+      gl.line(x0, y0, x, y, 5 * u, rgba(0xffffff, 0.05), rgba(0xffffff, 0.28));
+      gl.sprite('ring', x0, y0, 34 * u, 34 * u, 0, rgba(0xffffff, 0.22));
+      gl.sprite('dot', x, y, 26 * u, 26 * u, 0, rgba(0xffffff, 0.32));
+    }
+  }
+}

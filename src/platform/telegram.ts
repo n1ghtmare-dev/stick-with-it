@@ -1,0 +1,82 @@
+/** Thin, fully optional wrapper over the Telegram Mini Apps SDK: the game also runs in a plain browser. */
+/* eslint-disable @typescript-eslint/no-explicit-any */
+declare global { interface Window { Telegram?: { WebApp?: any } } }
+
+export const BOT = 'stickswithit_bot';
+const inside = /tgWebApp/.test(location.hash + location.search);
+let app: any = null;
+
+/** Waits for the SDK only when actually opened inside Telegram. */
+export async function initTelegram(): Promise<void> {
+  if (!inside) return;
+  const until = performance.now() + 3000;
+  while (!window.Telegram?.WebApp && performance.now() < until) await new Promise((r) => setTimeout(r, 30));
+  app = window.Telegram?.WebApp ?? null;
+  if (!app) return;
+  const safe = (f: () => void) => { try { f(); } catch { /* unsupported by this client version */ } };
+  safe(() => app.ready());
+  safe(() => app.expand());
+  safe(() => app.setHeaderColor('#112c36'));
+  safe(() => app.setBackgroundColor('#112c36'));
+  safe(() => app.setBottomBarColor?.('#112c36'));
+  if (app.isVersionAtLeast('7.7')) safe(() => app.disableVerticalSwipes());
+  if (app.isVersionAtLeast('8.0') && /android|ios/.test(app.platform)) safe(() => app.requestFullscreen());
+}
+
+export const inTelegram = () => !!app;
+export const userLang = (): string => app?.initDataUnsafe?.user?.language_code ?? navigator.language ?? 'en';
+
+let vibrate = true;
+export const setHaptics = (on: boolean) => { vibrate = on; };
+export function haptic(kind: 'light' | 'medium' | 'heavy' | 'soft' | 'rigid' | 'select' | 'success' | 'error') {
+  if (!vibrate) return;
+  const h = app?.HapticFeedback;
+  if (!h) return;
+  if (kind === 'select') h.selectionChanged();
+  else if (kind === 'success' || kind === 'error') h.notificationOccurred(kind);
+  else h.impactOccurred(kind);
+}
+
+let onBack: (() => void) | null = null;
+export function setBack(fn: (() => void) | null) {
+  const b = app?.BackButton;
+  onBack = fn;
+  if (!b) return;
+  if (!setBack.bound) { setBack.bound = true; b.onClick(() => onBack?.()); }
+  if (fn) b.show(); else b.hide();
+}
+setBack.bound = false;
+
+/** Asks before closing only while a run is in progress. */
+export function guardClose(on: boolean) {
+  try { if (on) app?.enableClosingConfirmation(); else app?.disableClosingConfirmation(); } catch { /* old client */ }
+}
+
+export function share(text: string) {
+  const link = `https://t.me/share/url?url=${encodeURIComponent(`https://t.me/${BOT}`)}&text=${encodeURIComponent(text)}`;
+  if (app) app.openTelegramLink(link);
+  else window.open(link, '_blank', 'noopener');
+}
+
+/* CloudStorage: values are limited to 4096 characters, so the save is split into parts. */
+const PART = 3800;
+const cloud = () => (app?.isVersionAtLeast?.('6.9') ? app.CloudStorage : null);
+export function cloudLoad(): Promise<string | null> {
+  const c = cloud();
+  if (!c) return Promise.resolve(null);
+  return new Promise((ok) => {
+    const timer = setTimeout(() => ok(null), 2500);
+    c.getItems(['n', 's0', 's1', 's2', 's3', 's4', 's5'], (err: unknown, v: Record<string, string>) => {
+      clearTimeout(timer);
+      const n = err || !v ? 0 : Number(v.n || 0);
+      ok(n ? Array.from({ length: n }, (_, i) => v['s' + i] ?? '').join('') : null);
+    });
+  });
+}
+export function cloudSave(s: string) {
+  const c = cloud();
+  if (!c || s.length > PART * 6) return;
+  const n = Math.ceil(s.length / PART);
+  for (let i = 0; i < n; i++) c.setItem('s' + i, s.slice(i * PART, (i + 1) * PART));
+  c.setItem('n', String(n));
+}
