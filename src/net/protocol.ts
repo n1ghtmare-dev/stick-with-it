@@ -23,6 +23,11 @@ export type ServerMsg = Relay
   | { t: 'again' } | { t: 'left' } | { t: 'invited'; ok: boolean }
   | { t: 'err'; e: 'full' | 'gone' | 'auth' | 'wait' };
 
+/** Leaderboards: daily route, best climb, duels won. Telegram ids never leave the server. */
+export type BoardKind = 'day' | 'climb' | 'duel';
+export interface BoardRow { n: number; name: string; v: number; me: boolean; fr: boolean }
+export interface BoardView { top: BoardRow[]; me: BoardRow | null; total: number }
+
 export const COUNTDOWN = 3400;
 /** Rounds needed to win a match. */
 export const WINS = 2;

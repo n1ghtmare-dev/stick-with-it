@@ -7,8 +7,9 @@ import { mkdirSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
-import type { ClientMsg, ServerMsg } from '../src/net/protocol.ts';
+import type { BoardKind, ClientMsg, ServerMsg } from '../src/net/protocol.ts';
 import { cleanName, sourceOf, verifyInit } from './auth.ts';
+import { Board } from './board.ts';
 import { Rooms } from './rooms.ts';
 import { Stories } from './stories.ts';
 import { Store } from './store.ts';
@@ -36,7 +37,7 @@ function isAgent(q: IncomingMessage) {
   return !!agentKey && a.length === b.length && timingSafeEqual(a, b);
 }
 
-const stories = new Stories();
+const stories = new Stories(), board = new Board(store);
 const rooms = new Rooms({ store, token: env.BOT_TOKEN ?? '', challenge });
 
 /* ───────────── player sessions ───────────── */
@@ -106,6 +107,20 @@ async function handle(q: IncomingMessage, r: ServerResponse) {
     if (!p) return json(r, 403);
     store.touch(String(p.id), cleanName(p.first_name), p.language_code ?? 'en', sourceOf(p.start));
     return json(r, 200);
+  }
+  if (path === '/board' && !post) {
+    const kind = u.searchParams.get('b') as BoardKind;
+    if (!['day', 'climb', 'duel'].includes(kind)) return json(r, 400);
+    return json(r, 200, board.view(kind, Number(u.searchParams.get('day')) || 0, String(player(q)?.id ?? ''), u.searchParams.has('f')));
+  }
+  if ((path === '/run' || path === '/score') && post) {
+    const p = player(q);
+    if (!p) return json(r, 403);
+    const id = String(p.id), m = await body(q) as { day?: number; id?: string; m?: number }, day = Math.floor(Number(m?.day) || 0);
+    store.touch(id, cleanName(p.first_name), p.language_code ?? 'en', sourceOf(p.start));
+    if (path === '/run') { const run = board.open(id, day); return run ? json(r, 200, { id: run }) : json(r, 400); }
+    if (!board.submit(id, String(m?.id), Number(m?.m))) return json(r, 400);
+    return json(r, 200, board.view(day ? 'day' : 'climb', day, id, false));
   }
   if (path === '/story' && post) {
     const p = player(q);

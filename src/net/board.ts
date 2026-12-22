@@ -1,0 +1,22 @@
+/** Leaderboard requests. Everything here is optional: without a connection the game simply plays on. */
+import { initData } from '../platform/telegram.ts';
+import type { BoardKind, BoardView } from './protocol.ts';
+
+async function call<T>(path: string, body?: object): Promise<T | null> {
+  try {
+    const auth: Record<string, string> = initData() ? { Authorization: `tma ${initData()}` } : {};
+    const r = await fetch(`/api/stick${path}`, { method: body ? 'POST' : 'GET', headers: auth, body: body && JSON.stringify(body), signal: AbortSignal.timeout(8000) });
+    return r.ok ? await r.json() as T : null;
+  } catch { return null; }
+}
+
+export const loadBoard = (kind: BoardKind, day: number, friends: boolean) => call<BoardView>(`/board?b=${kind}&day=${day}${friends ? '&f=1' : ''}`);
+
+/** Opened when the climb starts, so the server knows how long it took. */
+export const openRun = (day: number): Promise<string> => (initData() ? call<{ id: string }>('/run', { day }).then((r) => r?.id ?? '') : Promise.resolve(''));
+
+/** Sends the result; resolves with the new standing. */
+export async function closeRun(run: Promise<string>, m: number, day: number): Promise<BoardView | null> {
+  const id = await run;
+  return id && m > 0 ? call<BoardView>('/score', { id, m, day }) : null;
+}

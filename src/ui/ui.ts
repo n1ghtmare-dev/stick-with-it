@@ -2,8 +2,9 @@
 import { sound } from '../audio/audio.ts';
 import { INK_COST } from '../game/game.ts';
 import type { Game } from '../game/game.ts';
+import { closeRun, loadBoard, openRun } from '../net/board.ts';
 import { Link } from '../net/link.ts';
-import type { Friend, Player, ServerMsg } from '../net/protocol.ts';
+import type { BoardKind, BoardRow, Friend, Player, ServerMsg } from '../net/protocol.ts';
 import { LEVELS, PER_WORLD, WORLDS } from '../game/levels.ts';
 import { ACHS, checkAchievements, finishLevel, parOf, persist, save, starsOf, today, totalStars, unlocked } from '../game/store.ts';
 import { postStory } from '../platform/story.ts';
@@ -29,6 +30,7 @@ const I = {
   blot: '<svg viewBox="0 0 24 24"><path class="f" d="M12 3c1.600 0 1.500 2.600 3 3.100 1.600.500 3.200-1.300 4.300 0 1.100 1.400-1.200 2.700-.900 4.200.300 1.400 3.100 1.700 2.800 3.500-.300 1.700-2.900.900-3.900 2-1 1.200.400 3.700-1.200 4.500-1.500.700-2.500-1.700-4.100-1.700s-2.600 2.400-4.100 1.700c-1.600-.800-.200-3.300-1.200-4.500-1-1.100-3.600-.300-3.900-2-.300-1.800 2.500-2.100 2.800-3.500.300-1.500-2-2.800-.900-4.200 1.100-1.300 2.700.500 4.300 0 1.500-.500 1.400-3.100 3-3.100z"/></svg>',
   ram: '<svg viewBox="0 0 24 24"><path d="M4 12h8M8 7.500L12.500 12 8 16.500M16 5v14M20 8v8" stroke-width="3.200"/></svg>',
   story: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500" stroke-dasharray="11 2.350"/><path d="M12 8.500v7M8.500 12h7"/></svg>',
+  top: '<svg viewBox="0 0 24 24"><path d="M4 20v-6h5v6M9.500 20V5h5v15M15 20v-9h5v9"/></svg>',
   lock: '<svg viewBox="0 0 24 24"><rect x="5.500" y="11" width="13" height="8.500" rx="2"/><path d="M8.500 11V8a3.500 3.500 0 0 1 7 0v3"/></svg>',
 };
 const GEM = '<img src="./assets/gem.webp" alt="">', STAR = '<img src="./assets/star.webp" alt="">', CRYSTAL = '<img src="./assets/crystal.webp" alt="">';
@@ -46,6 +48,8 @@ export class UI {
   private lang: 'ru' | 'en' = 'en';
   private actions = new Map<string, () => void>();
   private daily = false;
+  private day = 0;
+  private run: Promise<string> = Promise.resolve('');
   private link: Link;
   private friends: Friend[] | null = null;
   private room: { code: string; you: number; players: Player[]; live: boolean; round: number; over: boolean } | null = null;
@@ -136,12 +140,13 @@ export class UI {
         <div class="row">
           <button class="btn teal ico pop" style="animation-delay:.18s" data-a="levels" aria-label="${this.t('Уровни', 'Levels')}"><img src="./assets/star.webp" alt="" height="26"></button>
           <button class="btn teal ico pop" style="animation-delay:.22s" data-a="shop" aria-label="${this.t('Гардероб', 'Wardrobe')}">${I.shop}</button>
+          <button class="btn teal ico pop" style="animation-delay:.24s" data-a="top" aria-label="${this.t('Таблица лидеров', 'Leaderboard')}">${I.top}</button>
           <button class="btn teal ico pop" style="animation-delay:.26s" data-a="ach" aria-label="${this.t('Достижения', 'Achievements')}">${I.cup}</button>
           <button class="btn teal ico pop" style="animation-delay:.3s" data-a="set" aria-label="${this.t('Настройки', 'Settings')}">${I.gear}</button>
         </div>
       </div>`, 'clear', {
       duel: () => this.duel(), play: () => this.level(next), climb: () => this.climbMenu(), free: () => this.free(), levels: () => this.levels(),
-      shop: () => this.shop('skin'), ach: () => this.ach(), set: () => this.settings(() => this.menu(false)), gift: () => this.gift(),
+      top: () => this.board('day'), shop: () => this.shop('skin'), ach: () => this.ach(), set: () => this.settings(() => this.menu(false)), gift: () => this.gift(),
     }, null);
   }
   private nextLevel() { let i = 0; while (i < LEVELS.length - 1 && save.lv[i]) i++; return i; }
@@ -219,9 +224,43 @@ export class UI {
     this.show(`<div class="panel"><h2>${this.t('Подъём', 'Climb')}</h2><p>${this.t('Снизу поднимается липкая жижа. В полёте можно оттолкнуться ещё раз.', 'Sticky goo is rising. You can launch once more in mid-air.')}</p>
       <button class="btn blue" data-a="run">${I.up}<span>${this.t('Новый забег', 'New run')}<small>${this.t('рекорд', 'best')} ${save.climb} ${this.t('м', 'm')}</small></span></button>
       <button class="btn" data-a="day">${I.cup}<span>${this.t('Трасса дня', 'Daily route')}<small>${this.t('одна на всех, сегодня', 'same for everyone, today')} ${best} ${this.t('м', 'm')}</small></span></button>
-      <button class="btn teal" data-a="back">${this.t('Назад', 'Back')}</button></div>`, 'shade center', { run: () => this.climb(false), day: () => this.climb(true), back }, back);
+      <button class="btn teal" data-a="top">${I.top}${this.t('Таблица лидеров', 'Leaderboard')}</button>
+      <button class="btn teal" data-a="back">${this.t('Назад', 'Back')}</button></div>`, 'shade center', { top: () => this.board('day'), run: () => this.climb(false), day: () => this.climb(true), back }, back);
   }
-  private climb(daily: boolean) { this.daily = daily; this.g.playClimb(daily, today()); guardClose(true); this.hudScreen(); }
+  private climb(daily: boolean) { this.daily = daily; this.day = today(); this.run = openRun(daily ? this.day : 0); this.g.playClimb(daily, this.day); guardClose(true); this.hudScreen(); }
+  /* ───────────── leaderboard ───────────── */
+
+  private board(kind: BoardKind, friends = false) {
+    const back = () => this.menu(this.g.mode !== 'menu'), unit = kind === 'duel' ? '' : this.t(' м', ' m');
+    const tab = (k: BoardKind, ru: string, en: string) => `<button class="${k === kind ? 'on' : ''}" data-a="${k}">${this.t(ru, en)}</button>`;
+    this.show(this.header(this.t('Лидеры', 'Leaders')) + `<div class="tabs">${tab('day', 'Сегодня', 'Today')}${tab('climb', 'Рекорд', 'Best')}${tab('duel', 'Дуэли', 'Duels')}</div>
+      <div class="scroll ranks" id="ranks"><p class="note">${this.t('Загрузка…', 'Loading…')}</p></div>
+      <div class="foot"><div class="tabs"><button class="${friends ? '' : 'on'}" data-a="all">${this.t('Все', 'Everyone')}</button><button class="${friends ? 'on' : ''}" data-a="friends">${this.t('Друзья', 'Friends')}</button></div>
+      <button class="btn blue wide" data-a="play">${kind === 'duel' ? `${I.swords}${this.t('В дуэль', 'Duel')}` : `${I.up}${this.t('Побить', 'Beat it')}`}</button></div>`, 'solid', {
+      back, day: () => this.board('day', friends), climb: () => this.board('climb', friends), duel: () => this.board('duel', friends),
+      all: () => this.board(kind), friends: () => this.board(kind, true), play: () => (kind === 'duel' ? this.duel() : this.climb(kind === 'day')),
+    }, back);
+    const box = document.getElementById('ranks')!;
+    const row = (r: BoardRow) => `<div class="item rank ${r.me ? 'me' : ''} ${r.n < 4 ? 'p' + r.n : ''}"><b>${r.n}</b><div>${esc(r.name)}${r.me ? ` <i>${this.t('это ты', 'you')}</i>` : r.fr ? ` <i>${this.t('друг', 'friend')}</i>` : ''}</div><span>${r.v}${unit}</span></div>`;
+    void loadBoard(kind, today(), friends).then((v) => {
+      // The player may have switched tabs while the answer was on its way.
+      if (!box.isConnected) return;
+      if (!v) { box.innerHTML = `<p class="note">${this.t('Нет связи с сервером', 'No connection')}</p>`; return; }
+      const empty = !inTelegram() && friends ? this.t('Друзья видны в Telegram', 'Friends are shown in Telegram') : kind === 'day' ? this.t('Сегодня ещё никто не бежал. Будь первым!', 'Nobody has run today. Be the first!') : this.t('Пока пусто. Будь первым!', 'Empty so far. Be the first!');
+      box.innerHTML = v.top.length ? v.top.map(row).join('') + (v.me && v.me.n > v.top.length ? `<p class="note">···</p>${row(v.me)}` : '') : `<p class="note">${empty}</p>`;
+    });
+  }
+  /** Sends a finished climb and shows the new place on the result panel. */
+  private rankRun(m: number) {
+    const chip = document.getElementById('rank')!, day = this.daily ? this.day : 0;
+    void closeRun(this.run, m, day).then((v) => {
+      if (!v?.me || !chip.isConnected) return;
+      chip.innerHTML = `${I.top}${v.me.n} ${this.t('место', 'place')}${day ? this.t(' сегодня', ' today') : ''}`;
+      chip.hidden = false;
+      if (v.me.n <= 3 && v.total > 3) { sound.play('star', 1); haptic('success'); }
+    });
+  }
+
   private free() { this.g.playFree(); guardClose(true); this.hudScreen(); if (!save.free.cr.length) this.toast(this.t('Ищи кристаллы по стрелке', 'Follow the arrow to crystals'), CRYSTAL); }
 
   /* ───────────── duel ───────────── */
@@ -452,18 +491,19 @@ export class UI {
   private climbEnd(m: number, gems: number) {
     const best = m > save.climb, reward = gems + Math.floor(m / 10);
     save.climb = Math.max(save.climb, m); save.drops += reward;
-    if (this.daily) save.daily = save.daily[0] === today() ? [today(), Math.max(save.daily[1], m)] : [today(), m];
+    if (this.daily) save.daily = save.daily[0] === this.day ? [this.day, Math.max(save.daily[1], m)] : [this.day, m];
     persist();
     this.show(`<div class="panel split"><h2>${best ? `<span class="new">${this.t('Новый рекорд!', 'New best!')}</span>` : this.t('Чвак.', 'Splat.')}</h2><div class="huge">${m} ${this.t('м', 'm')}</div>
-      <div class="facts"><span class="chip">${GEM}+${reward}</span><span class="chip">&nbsp;${this.t('рекорд', 'best')} ${save.climb} ${this.t('м', 'm')}</span></div>
+      <div class="facts"><span class="chip">${GEM}+${reward}</span><span class="chip">&nbsp;${this.t('рекорд', 'best')} ${save.climb} ${this.t('м', 'm')}</span><button class="chip go" id="rank" data-a="top" hidden></button></div>
       <button class="btn blue big" data-a="again">${I.again}${this.t('Ещё раз', 'Again')}</button>
       ${best ? this.storyButton() : ''}
       <div class="pair"><button class="btn" data-a="share">${I.send}${this.t('Вызов другу', 'Challenge')}</button><button class="btn teal" data-a="home">${I.home}${this.t('В меню', 'Menu')}</button></div></div>`, 'shade center', {
-      again: () => this.climb(this.daily), home: () => this.menu(),
+      top: () => this.board(this.daily ? 'day' : 'climb'), again: () => this.climb(this.daily), home: () => this.menu(),
       story: () => this.story({ top: this.daily ? this.t('Трасса дня', 'Daily route') : this.t('Новый рекорд', 'New best'), big: `${m} ${this.t('м', 'm')}`, ask: this.t('Обгонишь?', 'Beat me?'), caption: this.t('Обгонишь? 🧗', 'Beat me? 🧗') }),
       share: () => share(this.daily ? this.t(`Трасса дня в Stick With It: ${m} м. Она у всех одинаковая. Обгонишь?`, `Daily route in Stick With It: ${m} m. Same route for everyone. Beat me?`) : this.t(`Поднялся на ${m} м в Stick With It. Обгонишь?`, `I climbed ${m} m in Stick With It. Beat me?`)),
     }, () => this.menu());
     if (best) { sound.play('win'); haptic('success'); }
+    this.rankRun(m);
     this.achievements();
   }
 }
