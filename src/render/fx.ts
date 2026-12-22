@@ -17,6 +17,8 @@ export class Effects {
   private decals: Decal[] = [];
   private rings: Ring[] = [];
   private trail: { x: number; y: number; t: number }[] = [];
+  /** Seconds a trail stays visible; the level opening paints a longer one. */
+  trailLife = 0.3;
 
   clear() { this.p.fill(0); this.decals.length = this.rings.length = this.trail.length = 0; }
 
@@ -69,7 +71,7 @@ export class Effects {
     for (const r of this.rings) r.t += dt / r.T;
     this.rings = this.rings.filter((r) => r.t < 1);
     for (const d of this.decals) d.t += dt;
-    for (const q of this.trail) q.t += dt / 0.3;
+    for (const q of this.trail) q.t += dt / this.trailLife;
     while (this.trail.length && this.trail[0].t >= 1) this.trail.shift();
   }
 
@@ -85,7 +87,7 @@ export class Effects {
     const t = this.trail;
     for (let i = 1; i < t.length; i++) {
       const a = t[i - 1], b = t[i], dx = b.x - a.x, dy = b.y - a.y, l = Math.hypot(dx, dy);
-      if (l < 0.5 || l > 200) continue;
+      if (l < 0.5 || l > 420) continue;
       const nx = -dy / l, ny = dx / l, wa = width * (1 - a.t), wb = width * (1 - b.t), ca = rgba(hex, 0.5 * (1 - a.t)), cb = rgba(hex, 0.5 * (1 - b.t));
       gl.quad(a.x + nx * wa, a.y + ny * wa, b.x + nx * wb, b.y + ny * wb, b.x - nx * wb, b.y - ny * wb, a.x - nx * wa, a.y - ny * wa, ca, cb, cb, ca);
     }

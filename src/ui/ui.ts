@@ -14,6 +14,7 @@ import type { Card } from '../platform/story.ts';
 import { appLink, askToWrite, canStory, guardClose, haptic, inTelegram, initData, setBack, setHaptics, share, userLang } from '../platform/telegram.ts';
 import { BIOMES } from '../render/atlas.ts';
 import { HATS, SKINS } from '../render/blob.ts';
+import { CallCard } from './call.ts';
 import { act, face } from './face.ts';
 import { EMOTES, KINDS, Party } from './party.ts';
 
@@ -35,6 +36,7 @@ const I = {
   ram: '<svg viewBox="0 0 24 24"><path d="M4 12h8M8 7.500L12.500 12 8 16.500M16 5v14M20 8v8" stroke-width="3.200"/></svg>',
   story: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500" stroke-dasharray="11 2.350"/><path d="M12 8.500v7M8.500 12h7"/></svg>',
   top: '<svg viewBox="0 0 24 24"><path d="M4 20v-6h5v6M9.500 20V5h5v15M15 20v-9h5v9"/></svg>',
+  map: '<svg viewBox="0 0 24 24"><path d="M3.500 6.500l5.500-2 6 2 5.500-2v13l-5.500 2-6-2-5.500 2zM9 4.500v13M15 6.500v13"/></svg>',
   lock: '<svg viewBox="0 0 24 24"><rect x="5.500" y="11" width="13" height="8.500" rx="2"/><path d="M8.500 11V8a3.500 3.500 0 0 1 7 0v3"/></svg>',
 };
 const pic = (n: string) => `<img src="${art(n)}" alt="">`;
@@ -62,6 +64,10 @@ export class UI {
   private view: 'lobby' | 'wait' | 'play' | 'end' | '' = '';
   private count = 0;
   private party = new Party();
+  private card = new CallCard(this.party);
+  /** Challenges waiting for their turn: the first one is on screen, unless a fight is on. */
+  private calls: { code: string; from: Player }[] = [];
+  private backTo: (() => void) | null = null;
   /** Rematch: my wish, the rival's wish, and the heartbeat that goes with it. */
   private won = false; private foe = ''; private asked = false; private called = false; private heart = 0;
   /** Reaction combos of both players. */
@@ -71,12 +77,12 @@ export class UI {
     GEM = pic('gem'); STAR = pic('star'); CRYSTAL = pic('crystal');
     this.g = game;
     this.toasts.id = 'toasts';
-    this.root.append(this.screen, this.party.frame, this.party.canvas, this.toasts);
+    this.root.append(this.screen, this.card.box, this.party.frame, this.party.canvas, this.toasts);
     this.root.addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest<HTMLElement>('[data-a]');
       if (!b || (b as HTMLButtonElement).disabled) return;
       sound.unlock(); sound.play('tap'); haptic('select');
-      this.actions.get(b.dataset.a!)?.();
+      (this.card.box.contains(b) ? this.card.actions : this.actions).get(b.dataset.a!)?.();
     });
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && this.g.mode !== 'menu' && this.g.mode !== 'duel') { if (this.g.paused) this.resume(); else this.pause(); }
@@ -89,6 +95,7 @@ export class UI {
     game.hooks = {
       net: () => {}, duelDead: () => {},
       hud: () => this.hud(),
+      scene: () => this.scene(),
       win: (gems, launches, ms) => this.win(gems, launches, ms),
       climbEnd: (m, gems) => this.climbEnd(m, gems),
       toast: (ru, en) => this.toast(this.t(ru, en)),
@@ -100,6 +107,8 @@ export class UI {
     this.link.onMessage = (m) => this.onNet(m);
     this.link.onStatus = () => { if (this.view === 'lobby') this.lobby(); };
     this.applySettings();
+    // Always reachable while the game is open: friends see it, and their challenges land right here.
+    if (inTelegram()) this.link.open();
   }
 
   private t(ru: string, en: string) { return this.lang === 'ru' ? ru : en; }
@@ -119,7 +128,8 @@ export class UI {
     this.view = '';
     // Fire and flying emoji belong to the result screen only.
     this.party.stop(); clearInterval(this.heart);
-    setBack(back);
+    this.backTo = back;
+    if (this.card.open) this.card.light(); else setBack(back);
   }
   toast(text: string, icon = '') {
     const d = document.createElement('div');
@@ -226,11 +236,12 @@ export class UI {
 
   /* ───────────── in game ───────────── */
 
-  level(i: number) {
-    this.g.playLevel(i); guardClose(true);
+  /** `opening` plays the flight over the map; a retry goes straight to business. */
+  level(i: number, opening = true) {
+    this.g.playLevel(i, opening); guardClose(true);
     this.hudScreen();
     this.toasts.textContent = '';
-    this.toast(`${i + 1}. ${this.t(LEVELS[i].ru, LEVELS[i].en)}`);
+    if (!this.g.intro) this.toast(`${i + 1}. ${this.t(LEVELS[i].ru, LEVELS[i].en)}`);
   }
   private climbMenu() {
     const back = () => this.menu(false), best = save.daily[0] === today() ? save.daily[1] : 0;
@@ -290,13 +301,15 @@ export class UI {
   duel(room = '') {
     this.link.room = room;
     this.link.open();
+    if (room && this.g.mode !== 'menu') this.g.playMenu();
+    this.link.send({ t: 'look', skin: save.skin, hat: save.hat });
     if (room && this.link.online) this.link.send({ t: 'join', code: room });
     if (room) this.waiting(this.t('Заходим в комнату…', 'Entering the room…'), ''); else this.lobby();
   }
   private quitDuel() { this.link.send({ t: 'leave' }); this.link.room = ''; this.room = null; clearInterval(this.count); }
 
   private lobby() {
-    const back = () => { this.quitDuel(); this.link.close(); this.friends = null; this.menu(this.g.mode !== 'menu'); }, on = this.link.online, acts: Record<string, () => void> = { back, invite: () => this.link.send({ t: 'create' }) };
+    const back = () => { this.quitDuel(); if (!inTelegram()) { this.link.close(); this.friends = null; } this.menu(this.g.mode !== 'menu'); }, on = this.link.online, acts: Record<string, () => void> = { back, invite: () => this.link.send({ t: 'create' }) };
     if (this.g.mode !== 'menu') this.g.playMenu();
     guardClose(false);
     const rows = (this.friends ?? []).map((f, i) => {
@@ -309,6 +322,7 @@ export class UI {
       <button class="btn blue big wide" data-a="invite" ${on ? '' : 'disabled'}>${I.send}${on ? this.t('Позвать друга', 'Invite a friend') : this.t('Подключаемся…', 'Connecting…')}</button>
       ${rows ? `<h3>${this.t('Друзья', 'Friends')}</h3>${rows}` : `<p class="note">${inTelegram() ? this.t('Друзья появятся здесь', 'Friends will appear here') : this.t('Друзья сохраняются в Telegram', 'Friends are kept in Telegram')}</p>`}</div>`, 'solid', acts, back);
     this.view = 'lobby';
+    this.nextCall();
   }
 
   private storyButton() { return canStory() ? `<button class="btn pink" data-a="story">${I.story}${this.t('В сторис', 'To story')}</button>` : ''; }
@@ -318,6 +332,43 @@ export class UI {
     postStory(card)
       .catch((e: unknown) => { console.error(e); this.toast(this.t('Не вышло, попробуй ещё раз', 'That failed, try again')); })
       .finally(() => { if (b) b.disabled = false; });
+  }
+
+  /** Puts the next challenge on screen, over whatever the player is doing. */
+  private nextCall() {
+    const c = this.calls[0];
+    if (!c || this.card.open || this.room?.live) return;
+    const g = this.g, running = g.mode !== 'menu' && g.mode !== 'duel', was = g.paused, f = this.friends?.find((q) => q.id === c.from.id);
+    if (running) g.paused = true;
+    const done = () => { this.calls = this.calls.filter((q) => q !== c); this.hangUp(); };
+    // Back from a call into a flying blob would be cruel: land on the pause screen instead.
+    this.unpause = () => { if (!running || was) return; if (g.sim.dead || g.sim.won) g.paused = false; else this.pause(); };
+    this.card.show({
+      code: c.code, name: c.from.name, ru: this.lang === 'ru', score: f && f.w + f.l ? [f.w, f.l] : null,
+      face: face(SKINS.find((q) => q.id === c.from.skin) ?? SKINS[0], c.from.hat && HATS.some((h) => h.id === c.from.hat) ? g.gl.atlas.icon('hat_' + c.from.hat) : '', 'happy'),
+      note: g.mode === 'climb' && !g.sim.dead && g.metres > 0 ? this.t(`Забег засчитаем: ${g.metres} м`, `Your run will count: ${g.metres} m`) : '',
+      accept: () => {
+        // The interrupted climb is not wasted.
+        if (g.mode === 'climb' && !g.sim.dead && g.metres > 0) { this.bankClimb(g.metres, g.sim.gems); void closeRun(this.run, g.metres, this.daily ? this.day : 0); }
+        this.unpause = () => {};
+        done();
+        g.paused = false;
+        if (this.room) this.quitDuel();
+        this.duel(c.code);
+      },
+      decline: (late) => { this.link.send({ t: 'decline', code: c.code, late }, true); done(); this.nextCall(); },
+    });
+    setBack(() => this.card.actions.get('no')?.());
+  }
+  private unpause: () => void = () => {};
+  private hangUp() {
+    this.card.hide();
+    setBack(this.backTo);
+    const resume = this.unpause;
+    this.unpause = () => {};
+    resume();
+    // The rematch fire under the card was put out with it.
+    if (this.view === 'end' && this.called) this.ignite();
   }
 
   private invite(code: string) {
@@ -342,7 +393,21 @@ export class UI {
         if (first && m.players.length < 2) this.waiting(this.t('Ждём соперника', 'Waiting for a rival'), m.code);
         break;
       }
-      case 'invited': this.toast(m.ok ? this.t('Приглашение отправлено', 'Invitation sent') : this.t('Бот не смог написать другу, отправь ссылку сам', 'The bot could not reach your friend, send the link yourself')); break;
+      case 'invited': if (m.live) sound.play('call'); this.toast(m.busy ? this.t('Друг сейчас в бою, увидит вызов после него', 'Your friend is in a fight and will see it afterwards') : m.live ? this.t('⚡ Вызов уже у друга на экране!', '⚡ The challenge is on their screen!') : m.ok ? this.t('Приглашение отправлено', 'Invitation sent') : this.t('Бот не смог написать другу, отправь ссылку сам', 'The bot could not reach your friend, send the link yourself')); break;
+      case 'call':
+        if (this.calls.some((c) => c.code === m.code)) break;
+        this.calls.push({ code: m.code, from: m.from });
+        if (this.room?.live) { this.toast(`⚔️ ${esc(m.from.name)}: ${this.t('вызов после боя', 'challenge after the fight')}`); haptic('light'); }
+        this.nextCall();
+        break;
+      case 'uncall':
+        this.calls = this.calls.filter((c) => c.code !== m.code);
+        if (this.card.open === m.code) { this.hangUp(); this.toast(this.t('Вызов отменён', 'The challenge was withdrawn')); }
+        break;
+      case 'declined':
+        if (m.late) { this.toast(this.t('Пока не отвечает. Приглашение в Telegram ещё работает', 'No answer yet. The Telegram invitation still works')); break; }
+        this.quitDuel(); this.lobby(); this.toast(this.t('Сейчас не может. Позови позже!', 'Not now. Try again later!')); sound.play('deny');
+        break;
       case 'go': if (r) { this.asked = this.called = false; r.live = true; r.over = false; r.round = m.round; this.score = m.score; this.round(m.seed, m.ms); } break;
       case 'end': if (r) { r.live = false; r.over = m.over; this.score = m.score; this.roundEnd(m); } break;
       case 'again': this.called = true; this.ignite(); break;
@@ -353,6 +418,9 @@ export class UI {
         if (this.view === 'end') { this.called = false; this.party.blaze(false); clearInterval(this.heart); this.screen.querySelector('.panel')?.classList.remove('called'); this.screen.querySelector('[data-a=again]')?.remove(); this.title(); } else this.lobby();
         break;
       case 'err':
+        // Outside the duel screens a refused connection is nobody's business.
+        if (m.e === 'auth') this.link.close();
+        if (m.e === 'auth' && !this.room && this.view !== 'lobby' && this.view !== 'wait') break;
         this.link.room = '';
         this.toast({ full: this.t('В комнате уже двое', 'The room is full'), gone: this.t('Эта комната уже закрыта', 'This room is closed'), auth: this.t('Открой игру заново из бота', 'Reopen the game from the bot'), wait: this.t('Подожди немного перед новым вызовом', 'Wait a little before calling again') }[m.e]);
         this.room = null; this.lobby();
@@ -449,6 +517,7 @@ export class UI {
       this.title();
       // The rival may have been faster than this very screen.
       if (this.called) this.ignite();
+      this.nextCall();
       this.achievements();
       setTimeout(askToWrite, 1500);
     }, 1300);
@@ -502,15 +571,23 @@ export class UI {
 
   private hudScreen() {
     const m = this.g.mode, teach = m === 'level' && this.g.level === 0 && !save.lv[0];
-    this.show(`<div class="hud"><button class="btn teal ico" data-a="pause" aria-label="${this.t('Пауза', 'Pause')}">${I.pause}</button>${m === 'level' ? `<button class="btn teal ico" data-a="again" aria-label="${this.t('Заново', 'Restart')}">${I.again}</button>` : ''}<span class="grow"></span><span class="chip" id="h1"></span><span class="chip" id="h2"></span></div>
+    this.show(`<div class="hud"><button class="btn teal ico" data-a="pause" aria-label="${this.t('Пауза', 'Pause')}">${I.pause}</button>${m === 'level' ? `<button class="btn teal ico" data-a="again" aria-label="${this.t('Заново', 'Restart')}">${I.again}</button><button class="btn teal ico" data-a="map" aria-label="${this.t('Карта', 'Map')}">${I.map}</button>` : ''}<span class="grow"></span><span class="chip" id="h1"></span><span class="chip" id="h2"></span></div>
       ${m === 'climb' ? `<div class="metres" style="top:calc(var(--top) + 66px)"><span id="hm">0</span><small>${this.daily ? this.t('трасса дня', 'daily route') : ''}</small></div>` : ''}
+      ${m === 'level' ? `<div class="opening"><small>${this.t('Уровень', 'Level')} ${this.g.level + 1}</small><b>${this.t(LEVELS[this.g.level].ru, LEVELS[this.g.level].en)}</b></div><p class="tapnote"></p>` : ''}
       ${teach ? `<div class="teach" id="teach"><i class="hand"></i>${this.t('Потяни назад и отпусти', 'Pull back and let go')}</div>` : ''}
       <button class="btn teal skip" id="skip" data-a="skip" hidden style="display:none">${this.t('Пропустить уровень', 'Skip level')}</button>`, 'clear hudscreen', {
-      pause: () => this.pause(), again: () => this.g.restart(),
+      pause: () => this.pause(), again: () => { this.g.restart(); this.scene(); }, map: () => this.g.toggleMap(),
       skip: () => { const i = this.g.level; if (!save.lv[i]) { save.lv[i] = [0, 0, 0]; persist(); } this.level(i + 1); },
     }, () => this.pause());
     this.screen.style.pointerEvents = '';
-    this.hud();
+    this.hud(); this.scene();
+  }
+  /** Hides the controls during the opening flight and the map view. */
+  private scene() {
+    const g = this.g, n = this.screen.querySelector('.tapnote');
+    if (!n) return;
+    this.screen.classList.toggle('cine', !!g.intro); this.screen.classList.toggle('mapped', g.map);
+    n.textContent = g.intro ? this.t('Нажми, чтобы ускорить', 'Tap to speed up') : g.map ? this.t('Нажми, чтобы вернуться', 'Tap to return') : '';
   }
   private last = ['', ''];
   private hud() {
@@ -555,18 +632,22 @@ export class UI {
       ${last ? '' : `<button class="btn blue big" data-a="next">${this.t('Дальше', 'Next')}${I.next}</button>`}
       <div class="pair"><button class="btn" data-a="again">${I.again}${this.t('Ещё раз', 'Again')}</button><button class="btn teal" data-a="levels">${this.t('Уровни', 'Levels')}</button></div>
       <button class="btn teal" data-a="share">${I.send}${this.t('Похвастаться', 'Share')}</button></div>`, 'shade center', {
-      next: () => this.level(i + 1), again: () => this.level(i), levels: () => this.levels(),
+      next: () => this.level(i + 1), again: () => this.level(i, false), levels: () => this.levels(),
       share: () => share(this.t(`Прошёл уровень «${LEVELS[i].ru}» в Stick With It, прыжков: ${launches}. Сможешь лучше?`, `I beat “${LEVELS[i].en}” in ${launches} launches in Stick With It. Can you do better?`)),
     }, () => this.levels());
     [1, mask & 2, mask & 4].forEach((on, k) => { if (on) setTimeout(() => { sound.play('star', k); haptic('light'); }, 330 + k * 200); });
     this.achievements();
   }
 
-  private climbEnd(m: number, gems: number) {
+  private bankClimb(m: number, gems: number) {
     const best = m > save.climb, reward = gems + Math.floor(m / 10);
     save.climb = Math.max(save.climb, m); save.drops += reward;
     if (this.daily) save.daily = save.daily[0] === this.day ? [this.day, Math.max(save.daily[1], m)] : [this.day, m];
     persist();
+    return { best, reward };
+  }
+  private climbEnd(m: number, gems: number) {
+    const { best, reward } = this.bankClimb(m, gems);
     this.show(`<div class="panel split"><h2>${best ? `<span class="new">${this.t('Новый рекорд!', 'New best!')}</span>` : this.t('Чвак.', 'Splat.')}</h2><div class="huge">${m} ${this.t('м', 'm')}</div>
       <div class="facts"><span class="chip">${GEM}+${reward}</span><span class="chip">&nbsp;${this.t('рекорд', 'best')} ${save.climb} ${this.t('м', 'm')}</span><button class="chip go" id="rank" data-a="top" hidden></button></div>
       <button class="btn blue big" data-a="again">${I.again}${this.t('Ещё раз', 'Again')}</button>

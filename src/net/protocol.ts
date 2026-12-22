@@ -17,6 +17,8 @@ export const PROTOCOL = 2;
 export type ClientMsg = Relay
   | { t: 'hi'; v: number; init: string; guest: string; skin: string; hat: string; lang: 'ru' | 'en'; room?: string }
   | { t: 'create' } | { t: 'join'; code: string } | { t: 'leave' }
+  | { t: 'look'; skin: string; hat: string }
+  | { t: 'decline'; code: string; late: boolean }
   | { t: 'invite'; id: string } | { t: 'unfriend'; id: string }
   | { t: 'again' } | { t: 'dead'; m: number; round: number; k: number };
 
@@ -26,7 +28,10 @@ export type ServerMsg = Relay
   | { t: 'room'; code: string; you: number; players: Player[] }
   | { t: 'go'; seed: number; round: number; ms: number; score: [number, number] }
   | { t: 'end'; winner: number; score: [number, number]; m: [number, number]; over: boolean }
-  | { t: 'again' } | { t: 'left' } | { t: 'invited'; ok: boolean }
+  | { t: 'again' } | { t: 'left' }
+  /** ok: the bot delivered it, live: the friend is in the game right now, busy: in the middle of a fight. */
+  | { t: 'invited'; ok: boolean; live: boolean; busy: boolean }
+  | { t: 'call'; code: string; from: Player } | { t: 'uncall'; code: string } | { t: 'declined'; late: boolean }
   | { t: 'err'; e: 'full' | 'gone' | 'auth' | 'wait' };
 
 /** Leaderboards: daily route, best climb, duels won. Telegram ids never leave the server. */

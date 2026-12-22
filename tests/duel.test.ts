@@ -92,6 +92,38 @@ test('a room takes two; invites reach friends only and are throttled', () => {
   assert.equal(a.last('err')!.e, 'wait');
 });
 
+test('a friend who is in the game gets the call on screen and may answer it', () => {
+  const { client } = setup(), a = client(1, 'Аня');
+  a.say({ t: 'create' });
+  const b = client(2, 'Боря', a.last('room')!.code);
+  b.say({ t: 'leave' });
+  a.say({ t: 'look', skin: 'gold', hat: 'crown' });
+  a.say({ t: 'invite', id: '2' });
+  const call = b.last('call')!;
+  assert.deepEqual([call.from.name, call.from.skin, call.from.hat], ['Аня', 'gold', 'crown']);
+  b.say({ t: 'decline', code: call.code, late: true });
+  assert.equal(a.last('declined')!.late, true);
+  b.say({ t: 'join', code: call.code });
+  assert.equal(a.last('go')!.round, 1);
+});
+
+test('a call disappears when refused, withdrawn or answered elsewhere, and waits for those who come later', () => {
+  const { client } = setup(), a = client(1, 'A');
+  a.say({ t: 'create' });
+  const b = client(2, 'B', a.last('room')!.code);
+  b.say({ t: 'leave' }); b.close();
+  a.say({ t: 'invite', id: '2' });
+  const b1 = client(2, 'B'), b2 = client(2, 'B'), { code } = b1.last('call')!;
+  assert.equal(b2.last('call')!.code, code);
+  // Strangers cannot answer for a friend.
+  client(3, 'C').say({ t: 'decline', code, late: false });
+  assert.equal(a.last('declined'), undefined);
+  b1.say({ t: 'join', code });
+  assert.equal(b2.last('uncall')!.code, code);
+  assert.equal(b1.last('uncall'), undefined);
+  assert.ok(a.last('go'));
+});
+
 test('the host who left the app is pinged when a friend arrives', () => {
   const { client, sent } = setup(), a = client(1, 'A');
   a.say({ t: 'create' });

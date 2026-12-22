@@ -14,6 +14,7 @@ import { buildLevel } from './levels.ts';
 import type { Player, Relay } from '../net/protocol.ts';
 import { DuelSim, INK_COST } from './duel.ts';
 import type { DuelEvent } from './duel.ts';
+import { Intro, LAND, POP, bounds } from './intro.ts';
 import { R, STEP, Sim, laserOn } from './sim.ts';
 import type { Body, SimEvent, Snapshot } from './sim.ts';
 import { persist, save } from './store.ts';
@@ -26,6 +27,8 @@ export interface Hooks {
   win(gems: number, launches: number, ms: number): void;
   climbEnd(metres: number, gems: number): void;
   toast(ru: string, en: string): void;
+  /** The opening flight or the map view has begun or ended. */
+  scene(): void;
   crystal(count: number): void;
   /** Duel traffic to the rival. */
   net(m: Relay, now: boolean): void;
@@ -50,6 +53,10 @@ export class Game {
   /** Direction and distance to the nearest crystal (open world). */
   compass = { a: 0, d: 0, on: false };
   daily = false;
+  /** Opening flight of a level, if one is playing. */
+  intro: Intro | null = null;
+  /** Whole-level view: the world waits. */
+  map = false;
   rival: Rival | null = null;
   fps = 60;
 
@@ -110,6 +117,7 @@ export class Game {
     this.fx.clear(); this.blob.reset(); this.blob.size = 1;
     this.aim = null; this.after = 0; this.over = false; this.goo = 1e9; this.runMs = 0; this.metres = 0; this.deaths = 0; this.paused = false; this.acc = 0;
     this.compass.on = false;
+    this.intro = null; this.map = false; this.fx.trailLife = 0.3;
   }
   private freeBody(b: Body) { if (b.gfx) { this.gl.freeMesh(b.gfx as Mesh); b.gfx = undefined; } this.fx.forget(b); }
 
@@ -126,7 +134,7 @@ export class Game {
     this.setBiome(0, true); this.focus();
   }
 
-  playLevel(i: number) {
+  playLevel(i: number, opening = false) {
     this.clearWorld();
     this.mode = 'level'; this.level = i;
     const b = buildLevel(i);
@@ -135,6 +143,12 @@ export class Game {
     this.sim.events.length = 0; this.sim.launches = 0;
     this.start = this.sim.save();
     this.setBiome(b.biome, true); this.focus();
+    if (opening && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      this.intro = new Intro(this.sim, this.sim.x, this.sim.y);
+      this.fx.trailLife = 0.85; this.blob.size = 0;
+      this.cam.x = this.intro.x; this.cam.y = this.intro.y - 40; this.cam.z = 1.15;
+      sound.play('portal');
+    }
     this.hooks.hud();
   }
 
@@ -219,6 +233,8 @@ export class Game {
   }
 
   restart() {
+    if (this.intro) return;
+    this.map = false;
     if (this.mode === 'level' && this.start) {
       this.sim.load(this.start); this.sim.launches = 0; this.sim.gems = 0; this.sim.events.length = 0;
       for (const b of this.sim.bodies) { b.px = b.x; b.py = b.y; b.pa = b.a; }
@@ -254,6 +270,8 @@ export class Game {
 
   private down(e: PointerEvent) {
     sound.unlock();
+    if (this.intro) { this.intro.fast = true; return; }
+    if (this.map) { this.toggleMap(); return; }
     if (this.aim || this.paused || this.mode === 'menu' || this.sim.won) return;
     this.aim = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY };
   }
@@ -310,6 +328,8 @@ export class Game {
   private update(dt: number) {
     const s = this.sim;
     this.time += dt;
+    if (this.intro) { this.introUpdate(dt, this.intro); return; }
+    if (this.map) { this.mapUpdate(dt); return; }
     const v = this.readAim(), aiming = v.p > 0 && s.canLaunch();
     // A shared clock cannot be slowed down, so there is no bullet time in duels.
     this.slow = this.mode === 'duel' ? 1 : damp(this.slow, aiming ? (s.at || s.cannon ? 0.45 : 0.16) : 1, aiming ? 18 : 26, dt);
@@ -364,6 +384,92 @@ export class Game {
     this.moveCamera(dt, x, y, aiming ? v : null);
     this.easeSky(1 - Math.exp(-1.6 * dt));
   }
+  /** Zoom that fits a level between the interface bars. */
+  private fit(b: { x0: number; y0: number; x1: number; y1: number }) {
+    return Math.min(this.css.w / (b.x1 - b.x0 + 120), Math.max(120, this.css.h - 190) / (b.y1 - b.y0 + 120)) / this.baseScale();
+  }
+
+  private introUpdate(dt: number, a: Intro) {
+    const s = this.sim, c = this.cam, fx = this.fx, [hex, dark] = this.color(), was = a.t, g = s.goal!, px = a.x, py = a.y;
+    const step = dt * (a.fast ? 5 : 1);
+    a.t += step;
+    // Platforms, saws and lasers live on; only the player is not there yet.
+    this.acc += step;
+    while (this.acc >= STEP) { s.stepWorld(STEP); this.acc -= STEP; }
+    s.events.length = 0;
+    if (was < 0.22 && a.t >= 0.22) {
+      fx.ring(g.x, g.y, 240, 0xffe9a0, 0.7); fx.burst(g.x, g.y, 44, 0xffd257, 820); fx.splash(g.x, g.y, 0, -1, 760, 34, hex, 3);
+      this.blob.kick(0, -1, 520); c.shake = 13; sound.play('fire'); haptic('heavy');
+    }
+    const u = a.u;
+    a.at(u);
+    let x = a.x, y = a.y, size = 1.5;
+    if (a.t < POP) {
+      // A spiral out of the vortex: the win animation played backwards.
+      const q = clamp((a.t - 0.2) / (POP - 0.2), 0, 1), w = a.t * 11, d = 62 * Math.sin(q * Math.PI);
+      size = 1.7 * Math.min(1, q * 2.4); x += Math.cos(w) * d; y += Math.sin(w) * d;
+    }
+    a.vx = (a.x - px) / dt; a.vy = (a.y - py) / dt;
+    const sp = Math.hypot(a.vx, a.vy), flying = u > 0 && u < 1, k = Math.min(1, 1500 / (sp || 1));
+    if (was < POP && a.t >= POP) { sound.play('launch', 1); haptic('medium'); }
+    if (flying) {
+      fx.trailAt(x, y, true);
+      if (Math.random() < step * 60) fx.add(0, x, y, a.vx * 0.12, a.vy * 0.12, 0.7, 7 + Math.random() * 9, Math.random() < 0.6 ? hex : dark);
+      if (Math.random() < step * 40) fx.spark(x, y, (Math.random() - 0.5) * 200, (Math.random() - 0.5) * 200, 0xffe08a, 22);
+      // Every gem on the way lights up and rings.
+      for (const p of s.picks) if (p.kind === 'gem' && !this.lit.has(p.id) && Math.hypot(p.x - x, p.y - y) < 90) {
+        this.lit.add(p.id); fx.ring(p.x, p.y, 190, 0xffe07a, 0.7); fx.burst(p.x, p.y, 26, 0xffc933, 560); sound.play('gem'); haptic('light');
+      }
+    }
+    if (u >= 1) size = lerp(1.5, 1, clamp((a.t - POP - a.flight) / LAND, 0, 1));
+    if (was < POP + a.flight && a.t >= POP + a.flight) {
+      this.blob.kick(0, -1, 560); c.shake = 15; fx.ring(x, y, 190, hex, 0.5); fx.splash(x, y + 20, 0, -1, 760, 40, hex, 1.4); fx.splash(x, y + 20, 0, -1, 520, 18, dark, 1.4);
+      if (s.at?.kind === 'solid') fx.stain(s.at, x, y + 26, 0, -1, 1200, dark);
+      sound.play('stick', 1); haptic('heavy');
+    }
+    this.blob.size = size;
+    this.blob.update(dt, x, y, flying ? a.vx * k : 0, flying ? a.vy * k : 0, u >= 1 ? { x: s.nx, y: s.ny } : null, null, flying ? { x: a.vx, y: a.vy } : { x: 0.3, y: -0.2 }, a.t < POP ? 'happy' : flying ? 'fly' : 'idle');
+    fx.update(step);
+
+    // The camera drifts towards the middle of the map and pulls back, so the whole way passes by.
+    const mid = Math.sin(Math.PI * u), wide = clamp(this.fit(a.box) * 1.25, 0.3, 0.85), tz = lerp(a.t < POP ? 1.05 : 1, wide, clamp(mid * 1.7, 0, 1)), r = 1 - Math.exp(-(a.fast ? 14 : 7) * dt);
+    c.x = lerp(c.x, lerp(x, a.center.x, 0.42 * mid), r); c.y = lerp(c.y, lerp(y - 60, a.center.y, 0.42 * mid), r); c.z = lerp(c.z, tz, r);
+    c.vx = c.vy = 0; c.roll = damp(c.roll, clamp(-a.vx * 0.00003, -0.06, 0.06), 4, dt); c.shake = damp(c.shake, 0, 7, dt);
+    this.easeSky(1 - Math.exp(-1.6 * dt));
+    if (a.t >= a.total) this.endIntro();
+  }
+  private endIntro() {
+    this.intro = null; this.lit.clear(); this.fx.trailLife = 0.3;
+    // The world has been running for show: put it back to the exact start.
+    this.sim.load(this.start!); this.sim.launches = 0; this.sim.gems = 0; this.sim.events.length = 0;
+    for (const b of this.sim.bodies) { b.px = b.x; b.py = b.y; b.pa = b.a; }
+    this.sim.ox = this.sim.x; this.sim.oy = this.sim.y;
+    this.sim.settle(); this.runMs = 0; this.acc = 0; this.blob.size = 1; this.cam.vx = this.cam.vy = 0;
+    this.hooks.scene();
+  }
+  private lit = new Set<number>();
+
+  toggleMap() {
+    if (this.mode !== 'level' || this.intro || this.sim.won || this.sim.dead) return;
+    this.map = !this.map; this.aim = null; this.cam.vx = this.cam.vy = 0;
+    sound.play(this.map ? 'air' : 'tap'); haptic('light');
+    this.hooks.scene();
+  }
+  private mapUpdate(dt: number) {
+    const b = bounds(this.sim, this.sim.x, this.sim.y), c = this.cam, r = 1 - Math.exp(-7 * dt);
+    c.x = lerp(c.x, (b.x0 + b.x1) / 2, r); c.y = lerp(c.y, (b.y0 + b.y1) / 2, r); c.z = lerp(c.z, Math.min(1, this.fit(b)), r);
+    c.roll = damp(c.roll, 0, 6, dt); c.shake = 0;
+    this.fx.update(dt);
+  }
+  /** Pulsing circles that keep the hero and the finish readable at any zoom. */
+  private mapMarks(zoom: number) {
+    const gl = this.gl, s = this.sim, u = this.dpr / zoom, p = (this.time * 1.1) % 1;
+    for (const [x, y, hex] of [[this.blob.x, this.blob.y, 0x7df6ff], [s.goal!.x, s.goal!.y, 0xffd257]] as const) {
+      gl.sprite('ring', x, y, (30 + p * 46) * u, (30 + p * 46) * u, 0, rgba(hex, 1 - p)); gl.sprite('ring', x, y, 34 * u, 34 * u, 0, rgba(hex, 0.95));
+    }
+    for (const q of s.picks) if (q.kind === 'gem' && !q.off) gl.sprite('glow', q.x, q.y, 44 * u, 44 * u, 0, rgba(0xffc933, 0.7, true));
+  }
+
   private skyF = [0, 0, 0, 0, 0, 0, 0, 0, 0];
   /** Eases the sky towards the current biome. Float space: 8-bit easing would stall on small steps. */
   private easeSky(m: number) {
@@ -668,12 +774,13 @@ export class Game {
       const d = this.duel!;
       [d.f[d.side], d.f[1 - d.side]].forEach((f, i) => { if (f.safe > 0 && !f.dead) { const b = i ? rv.blob : this.blob; gl.sprite('ring', b.x, b.y, 84, 84, 0, rgba(0xffffff, Math.min(0.55, f.safe / 90))); } });
     }
-    this.fx.drawTrail(gl, ca, R * 0.8);
+    this.fx.drawTrail(gl, ca, R * (this.intro ? 1.5 : 0.8));
     if (this.aim && this.av.p > 0 && s.canLaunch() && !s.cannon) this.drawAim(ca);
     this.blob.draw(gl, this.skin(), HATS.some((h) => h.id === save.hat) ? save.hat : '', s.charge > 0 && !s.at && !s.cannon);
     this.fx.draw(gl);
     if (this.goo < 1e8) this.drawGoo(cx, cy, vr, t);
-    this.overlay(s, cx, cy, zoom);
+    if (this.map && s.goal) this.mapMarks(zoom);
+    if (!this.intro && !this.map) this.overlay(s, cx, cy, zoom);
     gl.flush();
   }
 

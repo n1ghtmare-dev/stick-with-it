@@ -8,7 +8,7 @@ import type { Store } from './store.ts';
 export interface Conn { send(m: ServerMsg): void; close(): void }
 interface Client { conn: Conn; id: string; name: string; tg: boolean; skin: string; hat: string; room: Room | null }
 interface Seat { p: Player; c: Client | null; again: boolean; dead: number; m: number; gone?: NodeJS.Timeout }
-interface Room { code: string; seats: Seat[]; score: [number, number]; round: number; live: boolean; over: boolean; startAt: number; timer?: NodeJS.Timeout; at: number }
+interface Room { /** Friend invited by name; gets the challenge right inside the game. */ call?: string; code: string; seats: Seat[]; score: [number, number]; round: number; live: boolean; over: boolean; startAt: number; timer?: NodeJS.Timeout; at: number }
 export interface Deps {
   store: Store; token: string;
   challenge(to: string, from: string, code: string, waiting?: boolean): Promise<boolean>;
@@ -36,6 +36,7 @@ export class Rooms {
       if (r.live || now - r.at < 45 * 60000) continue;
       for (const s of r.seats) if (s.c) { s.c.room = null; s.c.conn.send({ t: 'err', e: 'gone' }); }
       this.rooms.delete(k);
+      this.uncall(r);
     }
     for (const [k, t] of this.asked) if (now - t > 60000) this.asked.delete(k);
   }
@@ -64,6 +65,7 @@ export class Rooms {
     conn.send({ t: 'me', id, name, tg: c.tg, friends: this.friends(id) });
     this.tellFriends(id);
     if (m.room) this.join(c, String(m.room));
+    for (const r of this.rooms.values()) if (r.call === id && r.seats[0]?.c) conn.send({ t: 'call', code: r.code, from: r.seats[0].p });
     return c;
   }
   private friends(id: string): Friend[] {
@@ -82,6 +84,15 @@ export class Rooms {
       case 'join': this.join(c, String(m.code)); return;
       case 'leave': this.leave(c); return;
       case 'invite': this.invite(c, String(m.id)); return;
+      case 'look': if (ID.test(m.skin) && ID.test(m.hat)) { c.skin = m.skin; c.hat = m.hat; } return;
+      case 'decline': {
+        const q = this.rooms.get(String(m.code));
+        if (!q || q.call !== c.id) return;
+        q.seats[0]?.c?.conn.send({ t: 'declined', late: !!m.late });
+        // An unanswered call stays valid: the message in Telegram may still be opened.
+        if (!m.late) this.uncall(q);
+        return;
+      }
       case 'unfriend': this.d.store.unfriend(c.id, String(m.id)); this.push(c.id); this.push(String(m.id)); return;
     }
     if (!r || !me) return;
@@ -141,6 +152,7 @@ export class Rooms {
     } else {
       const o = r.seats[0];
       this.sit(c, r);
+      this.uncall(r);
       if (c.tg && !isGuest(o.p.id)) { this.d.store.befriend(c.id, o.p.id); this.push(c.id); this.push(o.p.id); }
       if (!o.c && !isGuest(o.p.id)) void this.d.challenge(o.p.id, c.name, r.code, true);
     }
@@ -181,8 +193,16 @@ export class Rooms {
     if (!this.d.store.data.users[c.id]?.friends[id]) return;
     if (now - (this.asked.get(key) ?? 0) < 20000) { c.conn.send({ t: 'err', e: 'wait' }); return; }
     this.asked.set(key, now);
-    const r = this.create(c);
-    void this.d.challenge(id, c.name, r.code).then((ok) => c.conn.send({ t: 'invited', ok }));
+    const r = this.create(c), here = [...(this.online.get(id) ?? [])], busy = here.length > 0 && here.every((q) => q.room?.live);
+    r.call = id;
+    for (const q of here) q.conn.send({ t: 'call', code: r.code, from: this.player(c) });
+    void this.d.challenge(id, c.name, r.code).then((ok) => c.conn.send({ t: 'invited', ok, live: here.length > 0, busy }));
+  }
+  /** Takes the challenge off the friend's screens once it is answered or withdrawn. */
+  private uncall(r: Room) {
+    if (!r.call) return;
+    for (const c of this.online.get(r.call) ?? []) if (c.room !== r) c.conn.send({ t: 'uncall', code: r.code });
+    r.call = undefined;
   }
 
   private leave(c: Client) {
@@ -193,6 +213,7 @@ export class Rooms {
     r.seats[1 - i]?.c?.conn.send({ t: 'left' });
     for (const s of r.seats) { clearTimeout(s.gone); if (s.c) s.c.room = null; }
     this.rooms.delete(r.code);
+    this.uncall(r);
   }
 
   /** Connection lost. The seat is kept for a while: phones nap while the chat picker is open. */
