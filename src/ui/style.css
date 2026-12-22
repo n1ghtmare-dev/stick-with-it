@@ -127,8 +127,9 @@ svg .f { fill: currentColor; stroke: none; }
 .btn.pink { --c: #ff4f93; --d: #b01f63; }
 .btn.small { min-height: 42px; padding: 6px 15px 8px; font-size: 16px; border-radius: 15px 17px 14px 16px; box-shadow: 0 4px 0 var(--d), inset 0 2px 0 rgba(255, 255, 255, .26); }
 .btn.small svg { width: 19px; height: 19px; }
-.how { display: grid; gap: 9px; padding: 15px 18px; border-radius: 22px 25px 21px 24px; background: rgba(0, 0, 0, .2); font-size: 16px; }
-.how p + p { color: var(--dim); display: flex; gap: 10px; align-items: center; }
+.how { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center; font-size: 15px; line-height: 1.15; }
+.how p { display: grid; justify-items: center; align-content: start; gap: 7px; padding: 13px 6px; border-radius: 19px 22px 18px 21px; background: rgba(0, 0, 0, .2); }
+.how svg { width: 30px; height: 30px; color: var(--gold); }
 .note { color: var(--dim); text-align: center; font-size: 15px; padding: 4px 12px; }
 .dot { width: 12px; height: 12px; border-radius: 50%; background: #48666b; flex: none; }
 .dot.on { background: #6ff08a; box-shadow: 0 0 9px #6ff08a; }

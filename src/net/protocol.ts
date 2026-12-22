@@ -2,11 +2,11 @@
 export interface Player { id: string; name: string; skin: string; hat: string }
 export interface Friend { id: string; name: string; w: number; l: number; on: boolean }
 
-/** Position report: x, y, vx, vy, contact normal (0, 0 in flight), metres. */
-export type Pos = [x: number, y: number, vx: number, vy: number, nx: number, ny: number, m: number];
+/** Motion sample: match time in ms, position, velocity, contact normal (0, 0 in flight), metres. */
+export type Sample = [t: number, x: number, y: number, vx: number, vy: number, nx: number, ny: number, m: number];
 
 /** Relayed between the two players as is. */
-export type Relay = { t: 'p'; d: Pos } | { t: 'hit'; x: number; y: number } | { t: 'ink' } | { t: 'emo'; e: number };
+export type Relay = { t: 'm'; r: number; s: Sample[] } | { t: 'hit'; x: number; y: number } | { t: 'ink' } | { t: 'emo'; e: number };
 
 export type ClientMsg = Relay
   | { t: 'hi'; init: string; guest: string; skin: string; hat: string; lang: 'ru' | 'en'; room?: string }

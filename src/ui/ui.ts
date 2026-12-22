@@ -250,10 +250,9 @@ export class UI {
       return `<div class="item"><i class="dot ${f.on ? 'on' : ''}"></i><div>${esc(f.name)}<small>${this.t('победы', 'wins')} ${f.w} : ${f.l}</small></div><button class="btn pink small" data-a="f${i}">${I.swords}${this.t('В бой', 'Fight')}</button><button class="x" data-a="x${i}" aria-label="${this.t('Удалить из друзей', 'Remove friend')}">×</button></div>`;
     }).join('');
     this.show(this.header(this.t('Дуэль', 'Duel')) + `<div class="scroll">
-      <div class="how"><p>${this.t('Одна башня на двоих, снизу жижа. Кто продержится дольше, берёт раунд. Играем до двух побед.', 'One tower for two, goo below. Outlast your rival to take the round. First to two wins.')}</p>
-      <p>${I.ram} ${this.t('Врежься в соперника с разгона, чтобы сбить его', 'Ram your rival at speed to knock them off')}</p><p>${I.blot} ${this.t(`Собери ${INK_COST} капли и залей ему экран кляксой`, `Collect ${INK_COST} drops and splash ink over their screen`)}</p></div>
+      <div class="how"><p>${I.up}${this.t('Продержись дольше', 'Outlast them')}</p><p>${I.ram}${this.t('Сбивай', 'Ram')}</p><p>${I.blot}${this.t(`${INK_COST} капли = клякса`, `${INK_COST} drops = ink`)}</p></div>
       <button class="btn blue big wide" data-a="invite" ${on ? '' : 'disabled'}>${I.send}${on ? this.t('Позвать друга', 'Invite a friend') : this.t('Подключаемся…', 'Connecting…')}</button>
-      ${rows ? `<h3>${this.t('Друзья', 'Friends')}</h3>${rows}` : `<p class="note">${inTelegram() ? this.t('Друг добавится сам, как только зайдёт по твоей ссылке. Потом его можно будет звать одной кнопкой.', 'A friend is added automatically once they open your link. After that you can call them with one tap.') : this.t('Открой игру в Telegram, чтобы сохранять друзей.', 'Open the game in Telegram to keep a friends list.')}</p>`}</div>`, 'solid', acts, back);
+      ${rows ? `<h3>${this.t('Друзья', 'Friends')}</h3>${rows}` : `<p class="note">${inTelegram() ? this.t('Друзья появятся здесь', 'Friends will appear here') : this.t('Друзья сохраняются в Telegram', 'Friends are kept in Telegram')}</p>`}</div>`, 'solid', acts, back);
     this.view = 'lobby';
   }
 
@@ -263,7 +262,7 @@ export class UI {
   }
   private waiting(text: string, code: string) {
     const back = () => { this.quitDuel(); this.lobby(); };
-    this.show(`<div class="panel"><h2></h2><div class="spin">${I.swords}</div>${code ? `<p>${this.t('Отправь ссылку и не закрывай игру. Бой начнётся сам.', 'Send the link and keep the game open. The fight starts by itself.')}</p><button class="btn blue" data-a="send">${I.send}${this.t('Отправить ссылку', 'Send the link')}</button>` : ''}<button class="btn teal" data-a="back">${this.t('Отмена', 'Cancel')}</button></div>`, 'shade center', { back, send: () => this.invite(code) }, back);
+    this.show(`<div class="panel"><h2></h2><div class="spin">${I.swords}</div>${code ? `<p>${this.t('Не закрывай игру', 'Keep the game open')}</p><button class="btn blue" data-a="send">${I.send}${this.t('Отправить ссылку', 'Send the link')}</button>` : ''}<button class="btn teal" data-a="back">${this.t('Отмена', 'Cancel')}</button></div>`, 'shade center', { back, send: () => this.invite(code) }, back);
     this.screen.querySelector('h2')!.textContent = text;
     this.view = 'wait';
   }
@@ -300,7 +299,7 @@ export class UI {
 
   private round(seed: number, ms: number) {
     const r = this.room!, rival = r.players[1 - r.you];
-    this.g.playDuel(seed, r.you, rival, ms); guardClose(true);
+    this.g.playDuel(seed, r.you, rival, ms, r.round); guardClose(true);
     this.toasts.textContent = '';
     const quit = () => this.surrender();
     this.show(`<div class="hud"><button class="btn teal ico" data-a="quit" aria-label="${this.t('Выйти', 'Leave')}">${I.home}</button><span class="grow"></span><div class="versus"><span><b id="n0"></b><i id="m0">0</i></span><em id="sc"></em><span><b id="n1"></b><i id="m1">0</i></span></div><span class="grow"></span><span class="ico"></span></div>

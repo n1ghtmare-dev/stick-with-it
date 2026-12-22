@@ -1,7 +1,7 @@
 /** Duel rooms. Clients simulate themselves; the server pairs them, relays and keeps the score. */
 import { randomBytes, randomInt } from 'node:crypto';
 import { COUNTDOWN, WINS } from '../src/net/protocol.ts';
-import type { ClientMsg, Friend, Player, Pos, ServerMsg } from '../src/net/protocol.ts';
+import type { ClientMsg, Friend, Player, Sample, ServerMsg } from '../src/net/protocol.ts';
 import { cleanName, verifyInit } from './auth.ts';
 import type { Store } from './store.ts';
 
@@ -93,11 +93,14 @@ export class Rooms {
       case 'dead':
         if (r.live && m.round === r.round && Date.now() >= r.startAt && !me.dead) { me.dead = Date.now(); me.m = Math.round(Math.max(0, num(m.m, 99999))); this.judge(r); }
         break;
-      case 'p':
-        if (!r.live || !Array.isArray(m.d)) break;
-        if (!me.dead) me.m = Math.round(Math.max(0, num(m.d[6], 99999)));
-        peer?.send({ t: 'p', d: Array.from({ length: 7 }, (_, k) => num(m.d[k], 1e7)) as Pos });
+      case 'm': {
+        // Samples of a finished round may still be on their way: they belong to another clock.
+        if (!r.live || m.r !== r.round || !Array.isArray(m.s) || !m.s.length) break;
+        const s = m.s.slice(-30).map((q) => Array.from({ length: 8 }, (_, k) => num(q?.[k], 1e7)) as Sample);
+        if (!me.dead) me.m = Math.round(Math.max(0, Math.min(99999, s[s.length - 1][7])));
+        peer?.send({ t: 'm', r: m.r, s });
         break;
+      }
       case 'hit': if (r.live) peer?.send({ t: 'hit', x: num(m.x, 1), y: num(m.y, 1) }); break;
       case 'ink': if (r.live) peer?.send({ t: 'ink' }); break;
       case 'emo': peer?.send({ t: 'emo', e: Math.floor(Math.abs(num(m.e, 5))) }); break;
