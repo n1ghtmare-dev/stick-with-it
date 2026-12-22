@@ -1,3 +1,4 @@
+import { dcos, dsin, hyp } from '../core/dmath.ts';
 import { TAU, clamp, noise2 } from '../core/math.ts';
 
 /** Per-edge surface material. */
@@ -12,7 +13,7 @@ export function outline(ctrl: number[], round = 34, jitter = 5, step = 26, seed 
     const p = (i + n - 1) % n, q = (i + 1) % n;
     const x = ctrl[i * 2], y = ctrl[i * 2 + 1];
     const ax = ctrl[p * 2] - x, ay = ctrl[p * 2 + 1] - y, bx = ctrl[q * 2] - x, by = ctrl[q * 2 + 1] - y;
-    const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
+    const la = hyp(ax, ay), lb = hyp(bx, by);
     const r = Math.min(round, la * 0.46, lb * 0.46);
     const x0 = x + (ax / la) * r, y0 = y + (ay / la) * r, x1 = x + (bx / lb) * r, y1 = y + (by / lb) * r;
     for (let k = 0; k <= 5; k++) {
@@ -25,7 +26,7 @@ export function outline(ctrl: number[], round = 34, jitter = 5, step = 26, seed 
   const len: number[] = [];
   for (let i = 0; i < m; i++) {
     const j = (i + 1) % m;
-    const l = Math.hypot(raw[j * 2] - raw[i * 2], raw[j * 2 + 1] - raw[i * 2 + 1]);
+    const l = hyp(raw[j * 2] - raw[i * 2], raw[j * 2 + 1] - raw[i * 2 + 1]);
     len.push(l);
     per += l;
   }
@@ -44,7 +45,7 @@ export function outline(ctrl: number[], round = 34, jitter = 5, step = 26, seed 
     const src = out.slice();
     for (let k = 0; k < count; k++) {
       const a = (k + count - 1) % count, b = (k + 1) % count;
-      const tx = src[b * 2] - src[a * 2], ty = src[b * 2 + 1] - src[a * 2 + 1], l = Math.hypot(tx, ty) || 1;
+      const tx = src[b * 2] - src[a * 2], ty = src[b * 2 + 1] - src[a * 2 + 1], l = hyp(tx, ty) || 1;
       const o = (noise2(src[k * 2] / 70, src[k * 2 + 1] / 70, seed) - 0.5) * 2 * jitter;
       out[k * 2] += (ty / l) * o;
       out[k * 2 + 1] -= (tx / l) * o;
@@ -64,6 +65,6 @@ export function slab(w: number, h: number, seed: number): number[] {
 
 export function ngon(r: number, n = 24, sq = 1): number[] {
   const p: number[] = [];
-  for (let i = 0; i < n; i++) p.push(Math.cos((i / n) * TAU) * r, Math.sin((i / n) * TAU) * r * sq);
+  for (let i = 0; i < n; i++) p.push(dcos((i / n) * TAU) * r, dsin((i / n) * TAU) * r * sq);
   return p;
 }

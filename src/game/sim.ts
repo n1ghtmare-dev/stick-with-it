@@ -2,6 +2,7 @@
  * Deterministic game simulation. No DOM, no rendering: the browser, the level
  * solver and the tests all run exactly this code at a fixed 120 Hz step.
  */
+import { dcos, dexp, dsin, hyp } from '../core/dmath.ts';
 import { TAU, clamp } from '../core/math.ts';
 import { BOUNCE, ICE, ROCK, SPIKE } from './shapes.ts';
 import type { Mat } from './shapes.ts';
@@ -48,7 +49,7 @@ export interface Portal { x: number; y: number; to: number }
 export interface Well { x: number; y: number; r: number; g: number }
 export interface Wind { x: number; y: number; w: number; h: number; fx: number; fy: number }
 
-export type EventType = 'stick' | 'launch' | 'air' | 'bounce' | 'gem' | 'orb' | 'crystal' | 'die' | 'win' | 'portal' | 'cannon' | 'fire' | 'ignite' | 'boom' | 'crack' | 'crumble';
+export type EventType = 'stick' | 'launch' | 'air' | 'bounce' | 'gem' | 'orb' | 'crystal' | 'die' | 'win' | 'portal' | 'cannon' | 'fire' | 'ignite' | 'boom' | 'crack' | 'crumble' | 'clash' | 'bump' | 'ink';
 export interface SimEvent { type: EventType; x: number; y: number; nx: number; ny: number; v: number; body?: Body; id?: number }
 
 const PLAYER_KEYS = ['x', 'y', 'vx', 'vy', 'lx', 'ly', 'nx', 'ny', 'slide', 'charge', 'lock', 'launches', 'pcd', 'stuckT', 'airT'] as const;
@@ -105,13 +106,13 @@ export function makeBody(pts: Float32Array, x: number, y: number, a = 0, o: Body
   for (let i = 0; i < n; i++) {
     const px = pts[i * 2], py = pts[i * 2 + 1];
     x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py);
-    br = Math.max(br, Math.hypot(px, py));
+    br = Math.max(br, hyp(px, py));
   }
   const mats = new Uint8Array(n).fill(o.mat ?? ROCK);
   for (const [side, f, t, m] of o.patch ?? []) {
     for (let i = 0; i < n; i++) {
       const j = (i + 1) % n;
-      const ex = pts[j * 2] - pts[i * 2], ey = pts[j * 2 + 1] - pts[i * 2 + 1], l = Math.hypot(ex, ey);
+      const ex = pts[j * 2] - pts[i * 2], ey = pts[j * 2 + 1] - pts[i * 2 + 1], l = hyp(ex, ey);
       const nx = ey / l, ny = -ex / l;
       const facing = side === 't' ? -ny : side === 'b' ? ny : side === 'l' ? -nx : nx;
       if (facing < 0.72) continue;
@@ -123,7 +124,7 @@ export function makeBody(pts: Float32Array, x: number, y: number, a = 0, o: Body
   return {
     kind: o.kind ?? 'solid', pts, mats, n, x0, y0, x1, y1, br, crumble: !!o.crumble, biome: o.biome ?? 0, seed: o.seed ?? 1,
     move: o.move ? { dx: 0, dy: 0, ph: 0, ...o.move } : undefined, spin: o.spin ?? 0, swing: o.swing ?? 0, swingT: o.swingT ?? 4,
-    hx: x, hy: y, ha: a, x, y, a, ca: Math.cos(a), sa: Math.sin(a), px: x, py: y, pa: a, vx: 0, vy: 0, w: 0, off: false, tm: 0, st: 0,
+    hx: x, hy: y, ha: a, x, y, a, ca: dcos(a), sa: dsin(a), px: x, py: y, pa: a, vx: 0, vy: 0, w: 0, off: false, tm: 0, st: 0,
   };
 }
 
@@ -149,6 +150,12 @@ export class Sim {
   gems = 0;
   events: SimEvent[] = [];
   silent = false;
+  /** Nothing kills any more: the round is decided. */
+  immune = false;
+  /** Everyone a returning platform must not trap; defaults to the only player. */
+  occupants: { x: number; y: number }[] = [this];
+  readonly sin = dsin;
+  readonly cos = dcos;
 
   x = 0; y = 0; vx = 0; vy = 0;
   ox = 0; oy = 0;
@@ -174,7 +181,7 @@ export class Sim {
   gravityAt(x: number, y: number, out: { x: number; y: number }) {
     out.x = 0; out.y = this.gravity;
     for (const w of this.wells) {
-      const dx = w.x - x, dy = w.y - y, d = Math.hypot(dx, dy);
+      const dx = w.x - x, dy = w.y - y, d = hyp(dx, dy);
       if (d < w.r) { out.x = (dx / d) * w.g; out.y = (dy / d) * w.g; break; }
     }
     for (const w of this.winds)
@@ -190,7 +197,7 @@ export class Sim {
     const v = MIN_V + (MAX_V - MIN_V) * clamp(power, 0, 1);
     if (this.cannon) {
       const c = this.cannon;
-      dx = Math.cos(c.a); dy = Math.sin(c.a);
+      dx = dcos(c.a); dy = dsin(c.a);
       this.vx = dx * 1480; this.vy = dy * 1480;
       this.x = c.x + dx * 74; this.y = c.y + dy * 74;
       c.cd = 0.5; this.cannon = null;
@@ -201,7 +208,7 @@ export class Sim {
       const dn = dx * this.nx + dy * this.ny;
       if (dn < 0.16) {
         dx += this.nx * (0.16 - dn); dy += this.ny * (0.16 - dn);
-        const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l;
+        const l = hyp(dx, dy) || 1; dx /= l; dy /= l;
       }
       const rx = this.x - b.x, ry = this.y - b.y;
       const f = b.kind === 'rocket' ? 0.6 : 0.5;
@@ -222,18 +229,30 @@ export class Sim {
     return true;
   }
 
+  /** Moving platforms are pure functions of time, which makes rewinding them trivial. */
+  private pose(b: Body) {
+    if (b.move) {
+      const m = b.move, ph = (this.t / m.T + m.ph) * TAU, k = 0.5 - 0.5 * dcos(ph), dk = (Math.PI / m.T) * dsin(ph);
+      b.x = b.hx + m.dx * k; b.y = b.hy + m.dy * k; b.vx = m.dx * dk; b.vy = m.dy * dk;
+    }
+    if (b.spin) { b.a = b.ha + b.spin * this.t; b.w = b.spin; }
+    if (b.swing) { const f = TAU / b.swingT; b.a = b.ha + b.swing * dsin(f * this.t); b.w = b.swing * f * dcos(f * this.t); }
+  }
+  /** Puts every platform where it belongs at the current time, after a rewind. */
+  settle() { for (const b of this.bodies) if (b.move || b.spin || b.swing) { this.pose(b); b.ca = dcos(b.a); b.sa = dsin(b.a); } }
+
   private moveBody(b: Body, dt: number) {
     b.px = b.x; b.py = b.y; b.pa = b.a;
     if (b.crumble && b.tm > 0) {
       b.tm -= dt;
       if (b.tm <= 0) {
         if (!b.off) { b.off = true; b.tm = 2.6; this.emit('crumble', b.x, b.y, 0, 0, 0, b); }
-        else if (near(b, this.x, this.y, R + 4)) b.tm = 0.2;
+        else if (this.occupants.some((p) => near(b, p.x, p.y, R + 4))) b.tm = 0.2;
         else { b.off = false; b.tm = 0; }
       }
     }
     if (b.kind === 'barrel') {
-      const k = Math.exp(-0.9 * dt);
+      const k = dexp(-0.9 * dt);
       b.vx = b.vx * k + (b.hx - b.x) * 0.9 * dt; b.vy = b.vy * k + (b.hy - b.y) * 0.9 * dt;
       b.w = b.w * k + (b.ha - b.a) * 1.6 * dt;
       b.x += b.vx * dt; b.y += b.vy * dt; b.a += b.w * dt;
@@ -241,18 +260,14 @@ export class Sim {
       if (b.st === 1) {
         b.tm += dt;
         if (b.tm > 0.28) {
-          const s = Math.min(720, Math.hypot(b.vx, b.vy) + 1500 * dt);
-          b.vx = Math.cos(b.ha) * s; b.vy = Math.sin(b.ha) * s;
+          const s = Math.min(720, hyp(b.vx, b.vy) + 1500 * dt);
+          b.vx = dcos(b.ha) * s; b.vy = dsin(b.ha) * s;
           b.x += b.vx * dt; b.y += b.vy * dt;
           let crash = b.tm > 2.8;
           for (const o of this.bodies)
             if (o !== b && !o.off && near(o, b.x, b.y, 50) && closest(o, b.x, b.y) < 44) { crash = true; break; }
           if (crash) {
             this.emit('boom', b.x, b.y, 0, 0, 0, b);
-            if (this.at === b) {
-              this.at = null; this.lastBody = null;
-              this.vx = -Math.cos(b.ha) * 260; this.vy = -Math.sin(b.ha) * 260 - 460;
-            }
             b.off = true; b.st = 2; b.tm = 1.4; b.vx = b.vy = 0;
           }
         }
@@ -260,21 +275,14 @@ export class Sim {
         b.tm -= dt;
         if (b.tm <= 0) { b.off = false; b.st = 0; b.tm = 0; b.x = b.px = b.hx; b.y = b.py = b.hy; }
       }
-    } else {
-      if (b.move) {
-        const m = b.move, ph = (this.t / m.T + m.ph) * TAU, k = 0.5 - 0.5 * Math.cos(ph), dk = (Math.PI / m.T) * Math.sin(ph);
-        b.x = b.hx + m.dx * k; b.y = b.hy + m.dy * k; b.vx = m.dx * dk; b.vy = m.dy * dk;
-      }
-      if (b.spin) { b.a = b.ha + b.spin * this.t; b.w = b.spin; }
-      if (b.swing) { const f = TAU / b.swingT; b.a = b.ha + b.swing * Math.sin(f * this.t); b.w = b.swing * f * Math.cos(f * this.t); }
-    }
-    if (b.a !== b.pa) { b.ca = Math.cos(b.a); b.sa = Math.sin(b.a); }
+    } else this.pose(b);
+    if (b.a !== b.pa) { b.ca = dcos(b.a); b.sa = dsin(b.a); }
   }
 
   private die(nx = 0, ny = -1) {
-    if (this.dead || this.won) return;
+    if (this.dead || this.won || this.immune) return;
     this.dead = true; this.at = this.cannon = null;
-    this.emit('die', this.x, this.y, nx, ny, Math.hypot(this.vx, this.vy));
+    this.emit('die', this.x, this.y, nx, ny, hyp(this.vx, this.vy));
   }
 
   private attach(b: Body, v: number) {
@@ -318,20 +326,26 @@ export class Sim {
     return true;
   }
 
-  step(dt = STEP) {
+  step(dt = STEP) { this.stepWorld(dt); this.stepPlayer(dt); }
+
+  /** Platforms, hazards and everything else both players share. */
+  stepWorld(dt: number) {
     this.t += dt;
-    this.ox = this.x; this.oy = this.y;
     for (const b of this.bodies) this.moveBody(b, dt);
     for (const h of this.hazards) {
       if (h.body) this.crawl(h);
       else {
         const m = h.move;
-        if (m) { const k = 0.5 - 0.5 * Math.cos((this.t / m.T + m.ph) * TAU); h.x = h.hx + m.dx * k; h.y = h.hy + m.dy * k; }
+        if (m) { const k = 0.5 - 0.5 * dcos((this.t / m.T + m.ph) * TAU); h.x = h.hx + m.dx * k; h.y = h.hy + m.dy * k; }
         h.a += dt * 7;
       }
     }
-    for (const c of this.cannons) { c.a = c.a0 + c.sweep * Math.sin((this.t / c.T) * TAU); if (c.cd > 0) c.cd -= dt; }
+    for (const c of this.cannons) { c.a = c.a0 + c.sweep * dsin((this.t / c.T) * TAU); if (c.cd > 0) c.cd -= dt; }
     for (const p of this.picks) if (p.off && p.kind === 'orb' && (p.tm -= dt) <= 0) p.off = false;
+  }
+
+  stepPlayer(dt: number) {
+    this.ox = this.x; this.oy = this.y;
     if (this.dead || this.won) return;
     if (this.lock > 0) this.lock -= dt;
     if (this.pcd > 0) this.pcd -= dt;
@@ -346,15 +360,20 @@ export class Sim {
   private ride(dt: number) {
     const b = this.at!;
     this.stuckT += dt;
-    if (b.off) { this.at = null; this.vx = b.vx; this.vy = b.vy; this.charge = this.air; return; }
+    if (b.off) {
+      this.at = null; this.charge = this.air;
+      if (b.kind === 'rocket') { this.lastBody = null; this.vx = -dcos(b.ha) * 260; this.vy = -dsin(b.ha) * 260 - 460; }
+      else { this.vx = b.vx; this.vy = b.vy; }
+      return;
+    }
     this.x = b.x + this.lx * b.ca - this.ly * b.sa; this.y = b.y + this.lx * b.sa + this.ly * b.ca;
     closest(b, this.x, this.y);
     this.nx = hit.nx; this.ny = hit.ny;
     if (b.mats[hit.e] === SPIKE) { this.die(this.nx, this.ny); return; }
     if (b.mats[hit.e] === ICE) {
       this.gravityAt(this.x, this.y, this.g);
-      const tx = -this.ny, ty = this.nx, gl = Math.hypot(this.g.x, this.g.y) || 1;
-      this.slide = clamp((this.slide + (this.g.x * tx + this.g.y * ty) * 0.8 * dt) * Math.exp(-0.9 * dt), -620, 620);
+      const tx = -this.ny, ty = this.nx, gl = hyp(this.g.x, this.g.y) || 1;
+      this.slide = clamp((this.slide + (this.g.x * tx + this.g.y * ty) * 0.8 * dt) * dexp(-0.9 * dt), -620, 620);
       const ang = (this.nx * this.g.x + this.ny * this.g.y) / gl;
       if (ang > 0.3) { this.detach(b, tx * this.slide, ty * this.slide); return; }
       this.x += tx * this.slide * dt; this.y += ty * this.slide * dt;
@@ -385,7 +404,7 @@ export class Sim {
     this.airT += dt;
     this.gravityAt(this.x, this.y, this.g);
     this.vx += this.g.x * dt; this.vy += this.g.y * dt;
-    const s = Math.hypot(this.vx, this.vy);
+    const s = hyp(this.vx, this.vy);
     if (s > TERMINAL) { this.vx *= TERMINAL / s; this.vy *= TERMINAL / s; }
     this.x += this.vx * dt; this.y += this.vy * dt;
     for (const b of this.bodies) {
@@ -402,7 +421,7 @@ export class Sim {
     const i = Math.floor(u) % n, j = (i + 1) % n, f = u - Math.floor(u);
     const x = b.pts[i * 2] + (b.pts[j * 2] - b.pts[i * 2]) * f, y = b.pts[i * 2 + 1] + (b.pts[j * 2 + 1] - b.pts[i * 2 + 1]) * f;
     const p = (i + n - 1) % n, q = (j + 1) % n;
-    const tx = b.pts[q * 2] - b.pts[p * 2], ty = b.pts[q * 2 + 1] - b.pts[p * 2 + 1], l = Math.hypot(tx, ty);
+    const tx = b.pts[q * 2] - b.pts[p * 2], ty = b.pts[q * 2 + 1] - b.pts[p * 2 + 1], l = hyp(tx, ty);
     const ex = x + (ty / l) * 18, ey = y - (tx / l) * 18;
     h.x = b.x + ex * b.ca - ey * b.sa; h.y = b.y + ex * b.sa + ey * b.ca;
     h.a = Math.atan2(ty, tx) + b.a;
@@ -413,12 +432,12 @@ export class Sim {
     for (const h of this.hazards) {
       if (h.body?.off) continue;
       const d = h.r + R * 0.72, dx = x - h.x, dy = y - h.y;
-      if (dx * dx + dy * dy < d * d) { const l = Math.hypot(dx, dy) || 1; this.die(dx / l, dy / l); return; }
+      if (dx * dx + dy * dy < d * d) { const l = hyp(dx, dy) || 1; this.die(dx / l, dy / l); return; }
     }
     for (const l of this.lasers) {
       if (!laserOn(l, this.t)) continue;
       const ex = l.x2 - l.x1, ey = l.y2 - l.y1, k = clamp(((x - l.x1) * ex + (y - l.y1) * ey) / (ex * ex + ey * ey), 0, 1);
-      if (Math.hypot(x - l.x1 - ex * k, y - l.y1 - ey * k) < R * 0.7 + 5) { this.die(0, -1); return; }
+      if (hyp(x - l.x1 - ex * k, y - l.y1 - ey * k) < R * 0.7 + 5) { this.die(0, -1); return; }
     }
     for (const p of this.picks) {
       if (p.off) continue;
@@ -432,21 +451,21 @@ export class Sim {
     }
     if (!this.at && !this.cannon) {
       for (const c of this.cannons)
-        if (c.cd <= 0 && Math.hypot(x - c.x, y - c.y) < 40 + R) {
+        if (c.cd <= 0 && hyp(x - c.x, y - c.y) < 40 + R) {
           this.cannon = c; this.vx = this.vy = 0; this.stuckT = 0; this.charge = 0;
           this.emit('cannon', c.x, c.y);
           break;
         }
       if (this.pcd <= 0)
         for (const p of this.portals)
-          if (Math.hypot(x - p.x, y - p.y) < 44 + R * 0.4) {
+          if (hyp(x - p.x, y - p.y) < 44 + R * 0.4) {
             const q = this.portals[p.to];
             this.emit('portal', p.x, p.y, q.x, q.y);
             this.x = this.ox = q.x; this.y = this.oy = q.y; this.pcd = 0.6;
             break;
           }
     }
-    if (this.goal && Math.hypot(x - this.goal.x, y - this.goal.y) < 56 + R * 0.5) {
+    if (this.goal && hyp(x - this.goal.x, y - this.goal.y) < 56 + R * 0.5) {
       this.won = true; this.at = this.cannon = null;
       this.emit('win', this.goal.x, this.goal.y);
     }
@@ -473,7 +492,7 @@ export class Sim {
     for (const o of this.bodies)
       if (o.kind === 'barrel' || o.kind === 'rocket' || o.crumble) {
         o.x = s.b[i++]; o.y = s.b[i++]; o.a = s.b[i++]; o.vx = s.b[i++]; o.vy = s.b[i++]; o.w = s.b[i++];
-        o.off = !!s.b[i++]; o.tm = s.b[i++]; o.st = s.b[i++]; o.ca = Math.cos(o.a); o.sa = Math.sin(o.a);
+        o.off = !!s.b[i++]; o.tm = s.b[i++]; o.st = s.b[i++]; o.ca = dcos(o.a); o.sa = dsin(o.a);
       }
     this.picks.forEach((p, j) => { p.off = !!s.k[j * 2]; p.tm = s.k[j * 2 + 1]; });
     this.cannons.forEach((c, j) => { c.cd = s.c[j]; });
@@ -484,7 +503,7 @@ export class Sim {
     const v = MIN_V + (MAX_V - MIN_V) * clamp(power, 0, 1);
     if (this.at) {
       const dn = dx * this.nx + dy * this.ny;
-      if (dn < 0.16) { dx += this.nx * (0.16 - dn); dy += this.ny * (0.16 - dn); const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l; }
+      if (dn < 0.16) { dx += this.nx * (0.16 - dn); dy += this.ny * (0.16 - dn); const l = hyp(dx, dy) || 1; dx /= l; dy /= l; }
     }
     let x = this.x, y = this.y, vx = dx * v, vy = dy * v;
     const n = out.length / 2, h = 1 / 60, g = { x: 0, y: 0 };

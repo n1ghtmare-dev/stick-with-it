@@ -11,17 +11,16 @@ import type { Mesh } from '../render/gl.ts';
 import { PALETTES, terrainMesh } from '../render/terrain.ts';
 import type { Builder, Hint, Label } from './builder.ts';
 import { buildLevel } from './levels.ts';
-import { duelGoo } from '../net/protocol.ts';
-import type { Player, Relay, Sample } from '../net/protocol.ts';
-import { Track } from '../net/track.ts';
+import type { Player, Relay } from '../net/protocol.ts';
+import { DuelSim, INK_COST } from './duel.ts';
+import type { DuelEvent } from './duel.ts';
 import { R, STEP, Sim, laserOn } from './sim.ts';
 import type { Body, SimEvent, Snapshot } from './sim.ts';
 import { persist, save } from './store.ts';
 import { CHUNK, CLIMB_CHUNK, METRE, Streamer, climbChunk, crystalPos, freeChunk, hasCrystal } from './worldgen.ts';
 
 export type Mode = 'menu' | 'level' | 'climb' | 'free' | 'duel';
-/** Drops needed to throw ink at the rival. */
-export const INK_COST = 4;
+export { INK_COST };
 export interface Hooks {
   hud(): void;
   win(gems: number, launches: number, ms: number): void;
@@ -29,10 +28,10 @@ export interface Hooks {
   toast(ru: string, en: string): void;
   crystal(count: number): void;
   /** Duel traffic to the rival. */
-  net(m: Relay): void;
-  duelDead(metres: number): void;
+  net(m: Relay, now: boolean): void;
+  duelDead(metres: number, tick: number): void;
 }
-interface Rival { p: Player; skin: Skin; blob: Blob; name: LabelTex; track: Track; x: number; y: number; m: number; stuck: boolean; size: number }
+interface Rival { p: Player; skin: Skin; blob: Blob; name: LabelTex; x: number; y: number; m: number; size: number }
 interface LabelTex { l: Label; tex: WebGLTexture; w: number; h: number }
 const PULL = 150;
 const REGIONS: [string, string][] = [['Каньон', 'Canyon'], ['Джунгли', 'Jungle'], ['Ледник', 'Glacier'], ['Фабрика', 'Factory'], ['Космос', 'Cosmos']];
@@ -52,7 +51,6 @@ export class Game {
   compass = { a: 0, d: 0, on: false };
   daily = false;
   rival: Rival | null = null;
-  ammo = 0;
   fps = 60;
 
   private blob = new Blob();
@@ -77,7 +75,10 @@ export class Game {
   private cannonKick = 0;
   private raw = 0;
   private menuT = 0;
-  private t0 = 0; private clock = 0; private round = 0; private sampledAt = -9; private lastSample: Sample | null = null; private ramCd = 0; private shield = 0; private ink = 0; private inkHex = 0; private inkSeed = 0;
+  private duel: DuelSim | null = null; private clock = 0; private round = 0; private sentAt = 0; private heardAt = 0; private lead: number | null = null; private pace = 1; private jumpedAt = 0;
+  /** Rewinds are hidden: the drawn position glides from the old guess to the truth. [me, rival] */
+  private glide = [{ x: 0, y: 0 }, { x: 0, y: 0 }]; private popped = [false, false]; private deadSeen = [0, 0];
+  private ink = 0; private inkHex = 0; private inkSeed = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     this.gl = new GL(canvas);
@@ -104,7 +105,7 @@ export class Game {
     for (const b of this.sim.bodies) this.freeBody(b);
     for (const l of this.labels) this.gl.freeTexture(l.tex);
     if (this.rival) { this.gl.freeTexture(this.rival.name.tex); this.rival = null; }
-    this.ammo = 0; this.ink = 0; this.ramCd = 0; this.shield = 0;
+    this.duel = null; this.ink = 0; this.lead = null; this.pace = 1; this.popped = [false, false]; this.deadSeen = [0, 0]; this.glide.forEach((g) => { g.x = g.y = 0; });
     this.labels = []; this.hints = []; this.stream = null; this.start = null;
     this.fx.clear(); this.blob.reset(); this.blob.size = 1;
     this.aim = null; this.after = 0; this.over = false; this.goo = 1e9; this.runMs = 0; this.metres = 0; this.deaths = 0; this.paused = false; this.acc = 0;
@@ -151,51 +152,53 @@ export class Game {
     this.hooks.hud();
   }
 
-  /** Same tower, same clock, two blobs. The clock is negative during the countdown. */
+  /** One tower, two blobs, one deterministic world on both phones. */
   playDuel(seed: number, side: number, rival: Player, ms: number, round: number) {
     this.clearWorld();
     this.mode = 'duel';
-    this.sim = new Sim(); this.sim.air = 1;
-    this.stream = new Streamer(this.sim, (k) => { const c = climbChunk(+k, seed); this.adopt(c); return c; });
-    this.stream.onDrop = (c) => c.sim.bodies.forEach((o) => this.freeBody(o));
-    this.stream.sync(['0', '1']);
-    const x = side ? 110 : -110;
-    this.sim.spawn(x, -30);
-    this.t0 = performance.now() + ms; this.sim.t = this.clock = -ms / 1000;
-    this.round = round; this.sampledAt = -9; this.lastSample = null;
+    this.duel = new DuelSim(seed, side, ms, (c) => this.adopt(c), (c) => c.sim.bodies.forEach((o) => this.freeBody(o)));
+    this.sim = this.duel.sim;
+    this.clock = 0; this.round = round; this.sentAt = 0; this.heardAt = performance.now();
     // Twins would be confusing: repaint the rival when both wear the same colour.
-    const mine = this.skin().id, id = rival.skin !== mine ? rival.skin : mine === 'peach' ? 'lime' : 'peach';
+    const mine = this.skin().id, id = rival.skin !== mine ? rival.skin : mine === 'peach' ? 'lime' : 'peach', f = this.duel.f[1 - side];
     const name = this.makeLabel({ x: 0, y: 0, ru: rival.name, en: rival.name, size: 25, rot: 0 });
-    this.rival = { p: rival, skin: SKINS.find((s) => s.id === id) ?? SKINS[2], blob: new Blob(), name, track: new Track(-x, -26), x: -x, y: -26, m: 0, stuck: true, size: 1 };
+    this.rival = { p: rival, skin: SKINS.find((s) => s.id === id) ?? SKINS[2], blob: new Blob(), name, x: f.x, y: f.y, m: 0, size: 1 };
     this.setBiome(0, true); this.focus();
     this.hooks.hud();
   }
+  get ammo() { return this.duel?.ammo() ?? 0; }
 
-  /** Applies a relayed message from the rival. */
+  /** Applies a relayed packet from the rival. */
   receive(m: Relay) {
-    const r = this.rival, s = this.sim;
-    if (!r || this.mode !== 'duel') return;
-    if (m.t === 'm') { if (m.r === this.round) r.track.push(m.s, (performance.now() - this.t0) / 1000); }
-    else if (m.t === 'hit' && !s.dead && this.shield <= 0) {
-      if (s.at) { s.lastBody = s.at; s.lock = 0.16; }
-      s.at = s.cannon = null;
-      s.vx = m.x * 860; s.vy = m.y * 760 - 240; s.charge = Math.max(1, s.charge); s.airT = 0;
-      this.shield = 1; this.cam.shake = 20; this.report(true);
-      this.blob.kick(m.x, m.y, 620);
-      this.fx.splash(s.x, s.y, m.x, m.y, 720, 26, this.color()[0], 1.6); this.fx.ring(s.x, s.y, 120, 0xffffff, 0.35);
-      sound.play('bounce'); haptic('heavy');
-    } else if (m.t === 'ink') {
-      this.ink = 4; this.inkHex = skinColors(r.skin, this.time)[1]; this.inkSeed = (Math.random() * 1e6) | 0;
-      this.cam.shake = 9; sound.play('stick', 1); haptic('heavy');
+    const d = this.duel;
+    if (!d || m.t !== 'n' || m.r !== this.round || d.over) return;
+    this.heardAt = performance.now();
+    const was = d.f.map((p) => ({ x: p.x, y: p.y }));
+    d.receive(m);
+    d.f.forEach((p, i) => {
+      const g = this.glide[i === d.side ? 0 : 1], x = was[i].x - p.x, y = was[i].y - p.y;
+      if (Math.hypot(x, y) < 500) { g.x += x; g.y += y; }
+    });
+    // Both sides report how far ahead they feel. Latency cancels out, the clock difference remains.
+    const lead = d.tick - m.k;
+    this.lead = this.lead === null ? lead : lerp(this.lead, lead, 0.12);
+    if (m.l > -9000) {
+      const skew = ((this.lead - m.l) / 2) * STEP, lim = d.tick < d.go ? 0.2 : 0.04;
+      // Far behind, for example after a phone call: catch up in one jump, then let both estimates settle.
+      if (skew < -0.5 && this.heardAt - this.jumpedAt > 2500) { this.clock -= skew; this.lead = null; this.jumpedAt = this.heardAt; this.pace = 1; } else this.pace = 1 - clamp(skew * 1.5, -lim, lim);
     }
   }
+  private sendDuel(now: boolean) {
+    const d = this.duel;
+    if (!d || d.over) return;
+    this.sentAt = performance.now();
+    this.hooks.net(d.packet(this.round, this.lead ?? -9999), now);
+  }
   throwInk() {
-    if (this.mode !== 'duel' || this.ammo < INK_COST || this.sim.dead || this.sim.t < 0) return;
-    this.ammo -= INK_COST;
-    this.hooks.net({ t: 'ink' });
-    this.fx.splash(this.sim.x, this.sim.y, 0, -1, 900, 30, this.color()[1], 0.7);
-    sound.play('fire'); haptic('heavy');
-    this.hooks.hud();
+    const d = this.duel;
+    if (!d || d.over || d.tick < d.go || d.ammo() < INK_COST || this.sim.dead) return;
+    d.input(1);
+    this.sendDuel(true);
   }
 
   playFree() {
@@ -273,7 +276,16 @@ export class Game {
     else if (!this.sim.dead) this.buffered = 0.14;
     v.p = p;
   }
-  private fire(x: number, y: number, p: number) { if (this.mode === 'duel' && this.sim.t < 0) return; if (this.sim.launch(x, y, p)) { save.stat.launch++; this.flushEvents(); this.hooks.hud(); } }
+  private fire(x: number, y: number, p: number) {
+    const d = this.duel;
+    if (d) {
+      if (d.tick < d.go || d.over || !this.sim.canLaunch()) return;
+      d.input(0, x, y, p); save.stat.launch++;
+      this.sendDuel(true);
+      return;
+    }
+    if (this.sim.launch(x, y, p)) { save.stat.launch++; this.flushEvents(); this.hooks.hud(); }
+  }
 
   /* ───────────── simulation ───────────── */
 
@@ -305,18 +317,21 @@ export class Game {
     const g = dt * this.slow;
     if (this.mode === 'menu') this.menuPlay(dt);
     if (!s.dead && !s.won && (s.launches > 0 || this.mode !== 'level')) this.runMs += dt * 1000;
-    if (this.mode === 'duel') {
-      // Advance by display frames for even motion, and drift gently towards the shared wall clock.
-      const wall = (performance.now() - this.t0) / 1000, off = wall - this.clock - this.raw;
-      this.clock = Math.abs(off) > 0.25 ? wall : this.clock + this.raw + off * Math.min(1, dt * 1.5);
-      if (this.clock - s.t > 0.8) s.t = this.clock - 0.05;
-      this.acc = clamp(this.clock - s.t, 0, 0.25);
-    } else this.acc += g;
-    while (this.acc >= STEP) { s.step(); this.acc -= STEP; if (s.events.length) this.flushEvents(); }
+    if (this.duel) {
+      // Display frames drive the clock for even motion; `pace` nudges it towards the rival's.
+      this.clock += Math.min(this.raw, 20) * this.pace;
+      const tick = Math.floor(this.clock / STEP);
+      this.duel.advance(tick);
+      this.acc = this.clock - tick * STEP;
+    } else {
+      this.acc += g;
+      while (this.acc >= STEP) { s.step(); this.acc -= STEP; if (s.events.length) this.flushEvents(); }
+    }
     if (this.buffered > 0) { this.buffered -= dt; if (s.at && !s.dead) { this.buffered = 0; this.fire(v.x, v.y, 1); } }
     this.cannonKick = damp(this.cannonKick, 0, 9, dt);
 
-    const k = this.acc / STEP, x = lerp(s.ox, s.x, k), y = lerp(s.oy, s.y, k);
+    // In a duel the pop waits until both phones agree on it; the blob freezes for that blink.
+    const k = this.acc / STEP, x = lerp(s.ox, s.x, k) + this.glide[0].x, y = lerp(s.oy, s.y, k) + this.glide[0].y, dead = this.duel ? this.popped[0] : s.dead;
     const look = aiming ? { x: v.x, y: v.y } : s.at ? { x: Math.sin(this.time * 0.7), y: s.ny * 0.2 - 0.1 } : { x: s.vx, y: s.vy };
     const mood: Mood = s.won ? 'happy' : aiming ? 'aim' : s.at ? 'idle' : s.vy > 900 ? 'scared' : 'fly';
     if (s.won && s.goal) {
@@ -325,16 +340,16 @@ export class Game {
       this.blob.size = 1 - q * q;
       this.blob.update(dt, s.goal.x + Math.cos(a) * d, s.goal.y + Math.sin(a) * d, 300, 0, null, null, look, mood);
       if (this.after > 1 && !this.over) { this.over = true; this.hooks.win(s.gems, s.launches, this.runMs); }
-    } else if (s.dead) {
+    } else if (dead) {
       this.after += dt; this.blob.size = 0;
       if (this.after > (this.mode === 'climb' ? 0.9 : 0.55) && !this.over) {
         this.over = true;
-        if (this.mode === 'climb') this.hooks.climbEnd(this.metres, s.gems); else if (this.mode !== 'duel') this.restart();
+        if (this.mode === 'climb') this.hooks.climbEnd(this.metres, s.gems); else if (!this.duel) this.restart();
       }
     } else {
       this.blob.size = damp(this.blob.size, s.cannon ? 0.62 : 1, 16, dt);
       this.blob.update(g + dt * 0.25, x, y, s.at || s.cannon ? 0 : s.vx, s.at || s.cannon ? 0 : s.vy, s.at ? { x: s.nx, y: s.ny } : null, aiming ? v : null, look, mood);
-      const moving = !s.at && !s.cannon;
+      const moving = !s.at && !s.cannon && !s.dead;
       this.fx.trailAt(x, y, moving && Math.hypot(s.vx, s.vy) > 260);
       if (moving && Math.random() < dt * 34 && Math.hypot(s.vx, s.vy) > 480) this.fx.add(0, x, y, s.vx * 0.25, s.vy * 0.25, 0.5, 4 + Math.random() * 6, this.color()[0]);
     }
@@ -359,65 +374,97 @@ export class Game {
   }
 
   private duelUpdate(dt: number, r: Rival) {
-    const s = this.sim;
-    this.ramCd -= dt; this.shield -= dt; this.ink = Math.max(0, this.ink - dt);
-    const k = r.track;
-    k.update(this.clock, dt);
-    const { vx, vy, nx, ny } = k;
-    r.x = k.x; r.y = k.y;
-    if (k.m !== r.m) { r.m = k.m; this.hooks.hud(); }
-    const stuck = nx !== 0 || ny !== 0, hex = skinColors(r.skin, this.time)[0];
-    if (stuck && !r.stuck) { r.blob.kick(nx, ny, 320); this.fx.splash(r.x - nx * R, r.y - ny * R, nx, ny, 380, 9, hex, 1.3); }
-    if (!stuck && r.stuck) { const l = Math.hypot(vx, vy) || 1; this.fx.splash(r.x, r.y, -vx / l, -vy / l, 420, 8, hex, 0.9); }
-    r.stuck = stuck;
+    const d = this.duel!, s = this.sim, f = d.f[1 - d.side], now = performance.now(), k = this.acc / STEP, fade = Math.exp(-13 * dt);
+    this.ink = Math.max(0, this.ink - dt);
+    for (const g of this.glide) { g.x *= fade; g.y *= fade; }
+    for (const e of d.out.splice(0)) this.duelEvent(e, r);
+    [d.f[d.side], f].forEach((p, i) => {
+      if (!p.dead) { this.deadSeen[i] = 0; return; }
+      this.deadSeen[i] ||= now;
+      if (!this.popped[i] && !d.over && (d.settled(p.deadAt) || now - this.deadSeen[i] > 450)) this.pop(i);
+    });
+    r.x = lerp(f.ox, f.x, k) + this.glide[1].x; r.y = lerp(f.oy, f.y, k) + this.glide[1].y;
+    if (f.metres !== r.m) { r.m = f.metres; this.hooks.hud(); }
     r.blob.size = damp(r.blob.size, r.size, 14, dt);
     const l = Math.hypot(s.x - r.x, s.y - r.y) || 1;
-    r.blob.update(dt, r.x, r.y, vx, vy, stuck ? { x: nx, y: ny } : null, null, stuck ? { x: (s.x - r.x) / l, y: (s.y - r.y) / l } : { x: vx, y: vy }, stuck ? 'idle' : 'fly');
+    r.blob.update(dt, r.x, r.y, f.at ? 0 : f.vx, f.at ? 0 : f.vy, f.at ? { x: f.nx, y: f.ny } : null, null, f.at ? { x: (s.x - r.x) / l, y: (s.y - r.y) / l } : { x: f.vx, y: f.vy }, f.at ? 'idle' : f.safe > 0 ? 'scared' : 'fly');
+    if (now - this.sentAt > 75) this.sendDuel(false);
+  }
 
-    const sp = Math.hypot(s.vx, s.vy);
-    if (!s.dead && !s.at && r.size > 0 && s.t > 0 && sp > 420 && this.ramCd <= 0 && l < R * 2.05) {
-      const x = s.vx / sp, y = s.vy / sp, k = clamp(sp / 1000, 0.55, 1);
-      this.ramCd = 0.7;
-      this.hooks.net({ t: 'hit', x: x * k, y: y * k });
-      s.vx *= -0.3; s.vy = -430; s.charge = Math.max(1, s.charge);
-      this.report(true);
-      this.blob.kick(x, y, 520); r.blob.kick(x, y, 620); this.cam.shake = 13;
-      this.fx.splash(r.x, r.y, x, y, 720, 24, hex, 1.4); this.fx.ring(r.x, r.y, 130, 0xffffff, 0.35);
-      sound.play('bounce'); haptic('heavy');
+  private duelEvent(e: DuelEvent, r: Rival) {
+    const d = this.duel!, fx = this.fx, mine = this.color(), his = skinColors(r.skin, this.time);
+    switch (e.type) {
+      case 'die': return;
+      case 'ink':
+        if (e.side === d.side) { fx.splash(e.x, e.y, 0, -1, 900, 30, mine[1], 0.7); sound.play('fire'); haptic('heavy'); }
+        else { this.ink = 4; this.inkHex = his[1]; this.inkSeed = (Math.random() * 1e6) | 0; this.cam.shake = 9; sound.play('stick', 1); haptic('heavy'); }
+        this.hooks.hud();
+        return;
+      case 'bump':
+      case 'clash': {
+        const hard = e.type === 'clash', q = clamp(e.v / 1100, 0, 1), hurt = e.id === d.side;
+        this.blob.kick(e.nx, e.ny, hard ? 240 + q * 420 : 170); r.blob.kick(e.nx, e.ny, hard ? 240 + q * 420 : 170);
+        fx.splash(e.x, e.y, e.nx, e.ny, hard ? 420 + q * 420 : 200, hard ? 16 + Math.round(q * 14) : 5, mine[0], hard ? 1.6 : 2.4);
+        fx.splash(e.x, e.y, e.nx, e.ny, hard ? 420 + q * 420 : 200, hard ? 16 + Math.round(q * 14) : 5, his[0], hard ? 1.6 : 2.4);
+        if (hard) { fx.ring(e.x, e.y, 90 + q * 80, 0xffffff, 0.32); fx.burst(e.x, e.y, 12, 0xfff0b0, 520); }
+        this.cam.shake = Math.max(this.cam.shake, hard ? (hurt ? 20 : 12) : 4);
+        sound.play('bounce'); if (hard) sound.play('stick', q);
+        haptic(hard ? (hurt ? 'heavy' : 'medium') : 'soft');
+        return;
+      }
     }
-    this.report();
+    // Shared world and own blob: the usual effects. The rival gets quieter ones in own colour.
+    if (e.side !== 1 - d.side || e.type === 'crack' || e.type === 'ignite') { this.onEvent(e); return; }
+    const p = clamp(e.v / 1200, 0, 1);
+    switch (e.type) {
+      case 'stick':
+        r.blob.kick(e.nx, e.ny, 60 + p * 460); fx.splash(e.x, e.y, e.nx, e.ny, 140 + p * 420, 4 + Math.round(p * 9), his[0], 1.35);
+        if (e.body?.kind === 'solid') fx.stain(e.body, e.x, e.y, e.nx, e.ny, e.v, his[1]);
+        sound.play('stick', p * 0.3);
+        break;
+      case 'launch': r.blob.kick(e.nx, e.ny, -220); fx.splash(e.x - e.nx * 16, e.y - e.ny * 16, -e.nx, -e.ny, 420, 9, his[0], 0.9); break;
+      case 'air': r.blob.kick(e.nx, e.ny, -260); fx.ring(e.x, e.y, 80, his[0], 0.35); break;
+      case 'bounce': r.blob.kick(e.nx, e.ny, 420); fx.ring(e.x, e.y, 80, 0xff8ac6, 0.4); break;
+      case 'gem': fx.burst(e.x, e.y, 10, 0xffc933); break;
+      case 'orb': fx.ring(e.x, e.y, 90, 0x7df6ff); break;
+    }
   }
-  /** Samples own motion: often in flight, rarely at rest, and always at the moment something happens. */
-  private report(event = false) {
-    const s = this.sim, at = s.t - this.sampledAt, l = this.lastSample;
-    if (s.dead || !this.rival || (!event && at < (s.at ? 0.05 : 0.048))) return;
-    const i = Math.round, n = (v: number) => i(v * 100) / 100, a = !!s.at;
-    const q: Sample = [i(s.t * 1000), n(s.x), n(s.y), a ? 0 : i(s.vx), a ? 0 : i(s.vy), a ? n(s.nx) : 0, a ? n(s.ny) || (n(s.nx) ? 0 : -1) : 0, this.metres];
-    if (!event && a && l && at < 0.4 && l.slice(1).every((v, k) => v === q[k + 1])) return;
-    // Close the resting segment first, or the take-off would look like a slow glide.
-    if (l && at > 0.05 && (l[5] || l[6]) && s.t * 1000 - l[0] > 20 && !a) this.hooks.net({ t: 'm', r: this.round, s: [[q[0] - 1, l[1], l[2], 0, 0, l[5], l[6], l[7]]] });
-    this.sampledAt = s.t; this.lastSample = q;
-    this.hooks.net({ t: 'm', r: this.round, s: [q] });
-  }
-  /** Pops the rival when the server says the round is ours. */
-  popRival() {
-    const r = this.rival;
-    if (!r) return;
+
+  /** 0 is me, 1 is the rival. */
+  private pop(i: number) {
+    const d = this.duel!, r = this.rival!;
+    this.popped[i] = true;
+    if (i === 0) {
+      this.onEvent({ type: 'die', x: this.blob.x, y: this.blob.y, nx: 0, ny: -1, v: 0 });
+      if (!d.over) this.hooks.duelDead(this.metres, Math.max(1, d.f[d.side].deadAt));
+      return;
+    }
     r.size = 0; r.blob.size = 0;
     this.fx.splash(r.x, r.y, 0, -1, 760, 50, skinColors(r.skin, this.time)[0], 3); this.fx.ring(r.x, r.y, 140, 0xffffff, 0.4);
     sound.play('die');
   }
+  /** The server's verdict is final: the loser pops, the winner becomes untouchable. */
+  endDuel(win: boolean) {
+    const d = this.duel;
+    if (!d || d.over) return;
+    d.finish();
+    if (!this.popped[win ? 1 : 0]) this.pop(win ? 1 : 0);
+  }
 
   private modeUpdate(g: number) {
     const s = this.sim;
-    if (this.mode === 'climb' || this.mode === 'duel') {
+    if (this.duel) {
+      const f = this.duel.f[this.duel.side];
+      if (f.metres > this.metres) { this.metres = f.metres; this.hooks.hud(); }
+      this.goo = this.duel.goo();
+      this.setBiome(this.localBiome());
+    } else if (this.mode === 'climb') {
       const m = Math.max(0, Math.floor((-20 - s.y) / METRE));
       if (m > this.metres && !s.dead) { this.metres = m; this.hooks.hud(); }
       const c = Math.max(0, Math.floor(-s.y / CLIMB_CHUNK));
       this.stream!.sync([c - 1, c, c + 1].filter((i) => i >= 0).map(String));
       this.setBiome(this.localBiome());
-      if (this.mode === 'duel') this.goo = duelGoo(s.t);
-      else if (s.launches > 0) this.goo = Math.min(this.goo - (72 + Math.min(250, this.metres * 0.5)) * g, s.dead ? 1e9 : s.y + 1250);
+      if (s.launches > 0) this.goo = Math.min(this.goo - (72 + Math.min(250, this.metres * 0.5)) * g, s.dead ? 1e9 : s.y + 1250);
       if (!s.dead && s.y > this.goo - 12) {
         s.dead = true; s.at = s.cannon = null;
         this.onEvent({ type: 'die', x: s.x, y: s.y, nx: 0, ny: -1, v: 0 });
@@ -457,7 +504,6 @@ export class Game {
 
   private onEvent(e: SimEvent) {
     const fx = this.fx, [a, b] = this.color(), quiet = this.mode === 'menu', play: typeof sound.play = (n, v) => { if (!quiet) sound.play(n, v); };
-    if (this.rival && (e.type === 'stick' || e.type === 'launch' || e.type === 'air' || e.type === 'bounce')) this.report(true);
     switch (e.type) {
       case 'stick': {
         const p = clamp(e.v / 1200, 0, 1);
@@ -471,7 +517,7 @@ export class Game {
       case 'launch': this.blob.kick(e.nx, e.ny, -220); fx.splash(e.x - e.nx * 16, e.y - e.ny * 16, -e.nx, -e.ny, 200 + e.v * 0.32, 12, a, 0.9); play('launch', e.v / 1180); if (!quiet) haptic('soft'); break;
       case 'air': this.blob.kick(e.nx, e.ny, -260); fx.ring(e.x, e.y, 90, 0x7df6ff, 0.35); fx.splash(e.x, e.y, -e.nx, -e.ny, 520, 14, a, 0.8); play('air'); haptic('medium'); break;
       case 'bounce': this.blob.kick(e.nx, e.ny, 420); fx.ring(e.x, e.y, 90, 0xff8ac6, 0.4); fx.splash(e.x, e.y, e.nx, e.ny, 420, 10, a); if (e.body) e.body.tm = 0.5; play('bounce'); haptic('rigid'); break;
-      case 'gem': fx.burst(e.x, e.y, 14, 0xffc933); fx.ring(e.x, e.y, 60, 0xffe07a, 0.35); save.stat.gems++; if (this.mode === 'free') save.drops++; if (this.mode === 'duel') this.ammo++; play('gem'); haptic('light'); this.hooks.hud(); break;
+      case 'gem': fx.burst(e.x, e.y, 14, 0xffc933); fx.ring(e.x, e.y, 60, 0xffe07a, 0.35); save.stat.gems++; if (this.mode === 'free') save.drops++; play('gem'); haptic('light'); this.hooks.hud(); break;
       case 'orb': fx.ring(e.x, e.y, 110, 0x7df6ff); fx.burst(e.x, e.y, 14, 0x3fe0ff); play('orb'); haptic('soft'); break;
       case 'crystal': {
         fx.burst(e.x, e.y, 46, 0xff6bf0, 720); fx.ring(e.x, e.y, 260, 0xff9bff, 0.8); this.cam.shake = 12; play('crystal'); haptic('success');
@@ -483,7 +529,6 @@ export class Game {
         fx.splash(e.x, e.y, e.nx, e.ny, 760, 46, a, 3); fx.splash(e.x, e.y, 0, -1, 520, 20, b, 3); fx.ring(e.x, e.y, 130, 0xffffff, 0.35);
         for (const o of this.sim.bodies) if (o.kind === 'solid' && Math.hypot(o.x - e.x, o.y - e.y) < o.br + 60) fx.stain(o, e.x - e.nx * R, e.y - e.ny * R, e.nx, e.ny, 1300, b);
         this.cam.shake = 16; this.after = 0; this.over = false; this.aim = null;
-        if (this.mode === 'duel') this.hooks.duelDead(this.metres);
         if (!quiet) { save.stat.deaths++; this.deaths++; haptic('error'); }
         play('die'); break;
       case 'win': this.after = 0; this.over = false; fx.ring(e.x, e.y, 220, 0xffe9a0, 0.8); fx.burst(e.x, e.y, 60, 0xffd257, 900); for (const h of [0xff5d7a, 0x5ce1ff, 0x9bf06b, 0xffd23c]) for (let i = 0; i < 12; i++) fx.add(1, e.x, e.y, (Math.random() - 0.5) * 1100, -Math.random() * 1000, 1.4, 10 + Math.random() * 8, h, 1100, 1.2); play('win'); haptic('success'); break;
@@ -618,9 +663,11 @@ export class Game {
     const rv = this.rival;
     if (rv) {
       rv.blob.draw(gl, rv.skin, HATS.some((h) => h.id === rv.p.hat) ? rv.p.hat : '', false);
-      if (rv.size > 0) gl.image(rv.name.tex, rv.x, rv.y - 66, rv.name.w, rv.name.h, 0, rgba(0xffffff, 0.85));
+      if (rv.size > 0) gl.image(rv.name.tex, rv.x, rv.y - 66, rv.name.w, rv.name.h, 0, rgba(0xffffff, performance.now() - this.heardAt > 1200 ? 0.3 + 0.2 * Math.sin(t * 9) : 0.85));
+      // A freshly knocked blob is protected for a moment; the ring shows it to both.
+      const d = this.duel!;
+      [d.f[d.side], d.f[1 - d.side]].forEach((f, i) => { if (f.safe > 0 && !f.dead) { const b = i ? rv.blob : this.blob; gl.sprite('ring', b.x, b.y, 84, 84, 0, rgba(0xffffff, Math.min(0.55, f.safe / 90))); } });
     }
-    if (this.shield > 0 && !s.dead) gl.sprite('ring', this.blob.x, this.blob.y, 84, 84, 0, rgba(0xffffff, this.shield * 0.5));
     this.fx.drawTrail(gl, ca, R * 0.8);
     if (this.aim && this.av.p > 0 && s.canLaunch() && !s.cannon) this.drawAim(ca);
     this.blob.draw(gl, this.skin(), HATS.some((h) => h.id === save.hat) ? save.hat : '', s.charge > 0 && !s.at && !s.cannon);

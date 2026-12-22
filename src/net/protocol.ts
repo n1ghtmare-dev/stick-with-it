@@ -2,17 +2,23 @@
 export interface Player { id: string; name: string; skin: string; hat: string }
 export interface Friend { id: string; name: string; w: number; l: number; on: boolean }
 
-/** Motion sample: match time in ms, position, velocity, contact normal (0, 0 in flight), metres. */
-export type Sample = [t: number, x: number, y: number, vx: number, vy: number, nx: number, ny: number, m: number];
+/** Tick, kind (0 launch, 1 ink), direction, power. */
+export type PackedInput = [tick: number, kind: number, dx: number, dy: number, p: number];
+/**
+ * The whole duel traffic: r round, k sender's tick, a rival inputs received so far, f index of the first
+ * input in q, s own settled state for verification, l how far ahead of the rival the sender feels, m metres.
+ */
+export interface DuelPacket { t: 'n'; r: number; k: number; a: number; f: number; q: PackedInput[]; s: number[]; l: number; m: number }
 
 /** Relayed between the two players as is. */
-export type Relay = { t: 'm'; r: number; s: Sample[] } | { t: 'hit'; x: number; y: number } | { t: 'ink' } | { t: 'emo'; e: number };
+export type Relay = DuelPacket | { t: 'emo'; e: number };
+export const PROTOCOL = 2;
 
 export type ClientMsg = Relay
-  | { t: 'hi'; init: string; guest: string; skin: string; hat: string; lang: 'ru' | 'en'; room?: string }
+  | { t: 'hi'; v: number; init: string; guest: string; skin: string; hat: string; lang: 'ru' | 'en'; room?: string }
   | { t: 'create' } | { t: 'join'; code: string } | { t: 'leave' }
   | { t: 'invite'; id: string } | { t: 'unfriend'; id: string }
-  | { t: 'again' } | { t: 'dead'; m: number; round: number };
+  | { t: 'again' } | { t: 'dead'; m: number; round: number; k: number };
 
 export type ServerMsg = Relay
   | { t: 'me'; id: string; name: string; tg: boolean; friends: Friend[] }

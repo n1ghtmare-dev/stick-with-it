@@ -2,7 +2,7 @@
 import type { ClientMsg, ServerMsg } from './protocol.ts';
 
 const BASE = '/api/stick', GAP = 45, MAX_FLYING = 4;
-const RELAYED = new Set(['m', 'hit', 'ink', 'emo', 'dead']);
+const RELAYED = new Set(['n', 'emo', 'dead']);
 
 export class Link {
   onMessage: (m: ServerMsg) => void = () => {};
@@ -18,6 +18,7 @@ export class Link {
   private strict = false;
   private sentAt = 0;
   private pace = 0;
+  private urgent = false;
   private timer = 0;
 
   constructor(hello: () => ClientMsg) { this.hello = hello; }
@@ -32,7 +33,7 @@ export class Link {
     const es = (this.es = new EventSource(`${BASE}/events?sid=${this.sid}`));
     es.onopen = () => {
       // Repeated greetings are ignored by a living session and restore a lost one.
-      this.queue = this.queue.filter((m) => m.t !== 'm' && m.t !== 'hi');
+      this.queue = this.queue.filter((m) => m.t !== 'n' && m.t !== 'hi');
       this.queue.unshift(this.hello());
       this.status(true);
       this.kick();
@@ -46,27 +47,28 @@ export class Link {
   }
   private status(on: boolean) { if (on !== this.online) { this.online = on; this.onStatus(on); } }
 
-  send(m: ClientMsg) {
+  /** `now` skips the pacing: used for launches, where every millisecond is a smaller rewind. */
+  send(m: ClientMsg, now = false) {
     if (!this.es) return;
-    const last = this.queue[this.queue.length - 1];
-    // Motion waiting for its turn is merged, so a slow network costs delay but not detail.
-    if (m.t === 'm' && last?.t === 'm' && last.r === m.r) { last.s.push(...m.s); if (last.s.length > 30) last.s.splice(0, last.s.length - 30); }
-    else this.queue.push(m);
+    // Packets are cumulative: only the newest one is worth sending.
+    if (m.t === 'n') this.queue = this.queue.filter((q) => q.t !== 'n');
+    this.queue.push(m);
+    this.urgent ||= now;
     if (this.online) this.kick();
   }
   /** Relayed messages may overlap in flight; everything that changes the room goes strictly one by one. */
   private kick() {
     if (!this.queue.length || !this.online || this.strict) return;
-    const loose = this.queue.every((m) => RELAYED.has(m.t)), motion = loose && this.queue.every((m) => m.t === 'm');
+    const loose = this.queue.every((m) => RELAYED.has(m.t)), calm = loose && !this.urgent && this.queue.every((m) => m.t === 'n');
     if (this.flying >= (loose ? MAX_FLYING : 1)) return;
     const early = this.sentAt + GAP - performance.now();
-    if (motion && early > 1) { this.pace ||= window.setTimeout(() => { this.pace = 0; this.kick(); }, early); return; }
+    if (calm && early > 1) { this.pace ||= window.setTimeout(() => { this.pace = 0; this.kick(); }, early); return; }
     const batch = this.queue.splice(0, 20), sid = this.sid;
-    this.flying++; this.strict = !loose; this.sentAt = performance.now();
+    this.flying++; this.strict = !loose; this.sentAt = performance.now(); this.urgent = false;
     let pause = 0;
     fetch(`${BASE}/send?sid=${sid}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(batch), signal: AbortSignal.timeout(loose ? 3000 : 6000) })
       .then((r) => { if (!r.ok) throw new Error(String(r.status)); })
-      .catch(() => { pause = 400; if (sid === this.sid) this.queue.unshift(...batch.filter((m) => m.t !== 'm' && m.t !== 'hit')); })
+      .catch(() => { pause = 400; if (sid === this.sid) this.queue.unshift(...batch.filter((m) => m.t !== 'n')); })
       .finally(() => setTimeout(() => { if (sid !== this.sid) return; this.flying--; if (!loose) this.strict = false; this.kick(); }, pause));
   }
   close() {

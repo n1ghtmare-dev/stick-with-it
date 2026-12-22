@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { verifyInit } from '../server/auth.ts';
 import { Rooms } from '../server/rooms.ts';
 import { Store } from '../server/store.ts';
-import { duelGoo } from '../src/net/protocol.ts';
+import { PROTOCOL, duelGoo } from '../src/net/protocol.ts';
 import type { ClientMsg, ServerMsg } from '../src/net/protocol.ts';
 
 const TOKEN = '1:test', wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -23,7 +23,7 @@ function setup() {
   const client = (id: number, name: string, room?: string) => {
     const log: ServerMsg[] = [], c = rooms.accept({ send: (m) => log.push(structuredClone(m)), close: () => {} });
     const say = (m: ClientMsg) => c.message(m);
-    say({ t: 'hi', init: id ? sign(id, name) : '', guest: name, skin: 'drop', hat: '', lang: 'ru', room });
+    say({ t: 'hi', v: PROTOCOL, init: id ? sign(id, name) : '', guest: name, skin: 'drop', hat: '', lang: 'ru', room });
     const last = <T extends ServerMsg['t']>(t: T) => log.findLast((m) => m.t === t) as Extract<ServerMsg, { t: T }> | undefined;
     return { say, log, last, close: c.close };
   };
@@ -45,8 +45,8 @@ test('a full match: join by link, become friends, first to two wins, rematch', a
   assert.deepEqual(a.last('friends')!.friends.map((f) => f.name), ['Боря']);
   for (const round of [1, 2]) {
     assert.equal(a.last('go')!.round, round);
-    b.say({ t: 'dead', m: 10, round });
-    await wait(300);
+    b.say({ t: 'dead', m: 10, round, k: 500 });
+    await wait(440);
     assert.equal(a.last('end')!.winner, 0);
     await wait(40);
   }
@@ -56,12 +56,12 @@ test('a full match: join by link, become friends, first to two wins, rematch', a
   assert.deepEqual([b.last('go')!.round, b.last('go')!.score], [1, [0, 0]]);
 });
 
-test('near-simultaneous deaths go to the higher blob', async () => {
+test('near-simultaneous deaths are judged by the match clock, not by the faster network', async () => {
   const { client } = setup(), a = client(1, 'A');
   a.say({ t: 'create' });
   const b = client(2, 'B', a.last('room')!.code);
-  a.say({ t: 'dead', m: 40, round: 1 }); b.say({ t: 'dead', m: 55, round: 1 });
-  await wait(300);
+  a.say({ t: 'dead', m: 60, round: 1, k: 500 }); b.say({ t: 'dead', m: 55, round: 1, k: 512 });
+  await wait(440);
   assert.equal(b.last('end')!.winner, 1);
 });
 

@@ -1,4 +1,5 @@
 /** Tiny DSL used by the hand-made levels and by the procedural worlds. */
+import { dcos, dsin } from '../core/dmath.ts';
 import { BOUNCE, ICE, SPIKE, box, ngon, outline, slab } from './shapes.ts';
 import { Sim, makeBody } from './sim.ts';
 import type { Body, BodyOpts, Move } from './sim.ts';
@@ -47,7 +48,7 @@ export class Builder {
     for (let i = 0; i < teeth; i++)
       for (const [f, k] of [[-0.3, 0.76], [-0.18, 1], [0.18, 1], [0.3, 0.76]]) {
         const a = ((i + f) / teeth) * Math.PI * 2;
-        p.push(Math.cos(a) * r * k, Math.sin(a) * r * k);
+        p.push(dcos(a) * r * k, dsin(a) * r * k);
       }
     const s = this.next();
     return this.add(makeBody(outline(p, 14, 0, 22, s), x, y, 0, { biome: this.biome, seed: s, spin, ...o }));

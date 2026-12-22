@@ -4,6 +4,7 @@ import { INK_COST } from '../game/game.ts';
 import type { Game } from '../game/game.ts';
 import { closeRun, loadBoard, openRun } from '../net/board.ts';
 import { Link } from '../net/link.ts';
+import { PROTOCOL } from '../net/protocol.ts';
 import type { BoardKind, BoardRow, Friend, Player, ServerMsg } from '../net/protocol.ts';
 import { LEVELS, PER_WORLD, WORLDS } from '../game/levels.ts';
 import { ACHS, checkAchievements, finishLevel, parOf, persist, save, starsOf, today, totalStars, unlocked } from '../game/store.ts';
@@ -83,9 +84,9 @@ export class UI {
       toast: (ru, en) => this.toast(this.t(ru, en)),
       crystal: (n) => { this.toast(`${this.t('Кристалл', 'Crystal')} №${n}  +25`, CRYSTAL); this.achievements(); },
     };
-    game.hooks.net = (m) => this.link.send(m);
-    game.hooks.duelDead = (m) => this.link.send({ t: 'dead', m, round: this.room?.round ?? 0 });
-    this.link = new Link(() => ({ t: 'hi', init: initData(), guest: this.guest(), skin: save.skin, hat: save.hat, lang: this.lang, room: this.link.room || undefined }));
+    game.hooks.net = (m, now) => this.link.send(m, now);
+    game.hooks.duelDead = (m, k) => this.link.send({ t: 'dead', m, k, round: this.room?.round ?? 0 }, true);
+    this.link = new Link(() => ({ t: 'hi', v: PROTOCOL, init: initData(), guest: this.guest(), skin: save.skin, hat: save.hat, lang: this.lang, room: this.link.room || undefined }));
     this.link.onMessage = (m) => this.onNet(m);
     this.link.onStatus = () => { if (this.view === 'lobby') this.lobby(); };
     this.applySettings();
@@ -391,7 +392,7 @@ export class UI {
   private roundEnd(m: Extract<ServerMsg, { t: 'end' }>) {
     const u = this.room!.you, win = m.winner === u, rival = this.room!.players[1 - u];
     clearInterval(this.count);
-    if (win) this.g.popRival();
+    this.g.endDuel(win);
     this.duelHud();
     sound.play(win ? 'win' : 'deny'); haptic(win ? 'success' : 'error');
     const line = `${m.m[u]} ${this.t('м', 'm')} : ${m.m[1 - u]} ${this.t('м', 'm')}`;
