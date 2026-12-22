@@ -20,10 +20,12 @@ export interface Backend {
 export const isRu = (lang: string) => /^(ru|uk|be|kk|ky|uz|tg|hy|az)/.test(lang);
 
 export class Bot {
+  /** Between attempts to reach Telegram, ms. */
+  pause = 4000;
   private token: string; private api: Backend; private claim: string;
   constructor(token: string, api: Backend, claim: string) { this.token = token; this.api = api; this.claim = claim; }
 
-  private async call<T>(method: string, body: object | FormData = {}): Promise<T | null> {
+  private async call<T>(method: string, body: object | FormData = {}, tries = 6): Promise<T | null> {
     const form = body instanceof FormData;
     try {
       const r = await fetch(`https://api.telegram.org/bot${this.token}/${method}`, {
@@ -34,7 +36,12 @@ export class Bot {
       if (j.error_code === 429) await sleep((j.parameters?.retry_after ?? 3) * 1000);
       // 403: the user blocked the bot, nothing to report.
       if (j.error_code !== 403) console.error(method, j.error_code, j.description);
-    } catch (e) { console.error(method, (e as Error).name); }
+    } catch (e) {
+      const code = ((e as Error).cause as { code?: string } | undefined)?.code ?? (e as Error).name;
+      // The request never left this machine, so repeating it cannot send anything twice.
+      if (tries > 1 && method !== 'getUpdates' && /CONNECT|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ENETUNREACH/.test(code)) { await sleep(this.pause); return this.call(method, body, tries - 1); }
+      console.error(new Date().toISOString().slice(0, 16), method, code);
+    }
     return null;
   }
 

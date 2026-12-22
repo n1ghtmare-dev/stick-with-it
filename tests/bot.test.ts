@@ -18,7 +18,7 @@ function setup(reject = false) {
     stats: async () => ({ users: 3, fresh: 1, active: 2, duels: 4, sources: [['tiktok', 2], ['', 1]] }),
   }, 'secret');
   const say = (text: string, id = 5, lang = 'ru') => bot.onMessage({ chat: { id, type: 'private' }, from: { id, first_name: 'Аня <3', language_code: lang }, text });
-  return { calls, seen, say };
+  return { calls, seen, say, bot };
 }
 
 test('start greets with a picture, remembers the source and reuses the upload', async () => {
@@ -55,4 +55,17 @@ test('statistics are for the one who holds the claim link', async () => {
   await say('/stats', 7);
   assert.match(calls.at(-1)!.text, /tiktok: 2/);
   assert.equal(calls.filter((c) => c.text.includes('tiktok: 2')).length, 1);
+});
+
+test('an answer survives a short loss of connection, but is never sent twice', async () => {
+  const { calls, say, bot } = setup(), ok = globalThis.fetch;
+  bot.pause = 1;
+  let fails = 3;
+  globalThis.fetch = (async (...a: Parameters<typeof fetch>) => { if (fails-- > 0) throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'UND_ERR_CONNECT_TIMEOUT' } }); return ok(...a); }) as typeof fetch;
+  await say('/help');
+  assert.equal(calls.length, 1);
+  let sent = 0;
+  globalThis.fetch = (async () => { sent++; throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNRESET' } }); }) as typeof fetch;
+  await say('/help');
+  assert.equal(sent, 1);
 });
