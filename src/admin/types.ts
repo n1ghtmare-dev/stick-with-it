@@ -8,7 +8,7 @@ export interface AdminUser {
   /** Seconds in the game. */
   time: number;
   /** One bit per finished level. */
-  lv: number; stars: number; drops: number; jumps: number; pops: number; best: number; wins: number; losses: number; friends: string[];
+  lv: number; stars: number; drops: number; jumps: number; pops: number; best: number; wins: number; losses: number; /** Rank with its cups; invited friends who play. */ rank: string; cups: number; refs: number; friends: string[];
 }
 export interface AdminData {
   now: number; today: number; duels: number;

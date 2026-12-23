@@ -6,17 +6,24 @@ import type { Game } from '../game/game.ts';
 import { closeRun, loadBoard, openRun } from '../net/board.ts';
 import { Link } from '../net/link.ts';
 import { PROTOCOL } from '../net/protocol.ts';
-import type { BoardKind, BoardRow, Friend, Player, ServerMsg } from '../net/protocol.ts';
+import type { Ask, BoardKind, BoardRow, ClientMsg, Friend, Player, Refs, ServerMsg } from '../net/protocol.ts';
+import { Practice } from '../net/practice.ts';
+import { TIERS, heightOf, rankName, rankOf } from '../net/rank.ts';
+import { BOXES, HATS, RANK_GIFTS, RARITY, REF, SKINS, TRAILS, WARES, WEEK, dealsOf, keyOf } from '../game/goods.ts';
+import type { Shelf, Ware } from '../game/goods.ts';
 import { LEVELS, PER_WORLD, WORLDS } from '../game/levels.ts';
-import { ACHS, checkAchievements, finishLevel, parOf, persist, progress, save, starsOf, today, totalStars, unlocked, wipe } from '../game/store.ts';
+import { ACHS, boxes, buyBox, checkAchievements, finishLevel, giftReady, openBox, owns, parOf, persist, progress, progressGifts, rankGifts, refCount, refGifts, save, starsOf, streakDay, takeGift, today, totalStars, unlocked, wipe } from '../game/store.ts';
+import type { Present } from '../game/store.ts';
 import { postStory } from '../platform/story.ts';
 import type { Card } from '../platform/story.ts';
-import { appLink, askToWrite, canStory, closeApp, forgetMe, guardClose, openPage, haptic, inTelegram, initData, reportVisit, setBack, setHaptics, share, userLang } from '../platform/telegram.ts';
+import { appLink, askToWrite, canStory, closeApp, forgetMe, guardClose, openPage, haptic, inTelegram, initData, reportVisit, setBack, setHaptics, setRef, share, userLang } from '../platform/telegram.ts';
 import { BIOMES } from '../render/atlas.ts';
-import { HATS, SKINS } from '../render/blob.ts';
+import { badge } from './badge.ts';
 import { CallCard } from './call.ts';
+import { ChestShow, chestHtml } from './chest.ts';
+import { EMOS, EMO_SOUND, emoAt, setLeft, setOf } from './emotes.ts';
 import { act, face } from './face.ts';
-import { EMOTES, KINDS, Party } from './party.ts';
+import { Party } from './party.ts';
 
 const I = {
   play: '<svg viewBox="0 0 24 24"><path class="f" d="M7 4.5v15c0 1 1 1.500 1.900 1l12-7.500c.8-.500.8-1.500 0-2l-12-7.500C8 3 7 3.500 7 4.500z"/></svg>',
@@ -37,14 +44,28 @@ const I = {
   story: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500" stroke-dasharray="11 2.350"/><path d="M12 8.500v7M8.500 12h7"/></svg>',
   top: '<svg viewBox="0 0 24 24"><path d="M4 20v-6h5v6M9.500 20V5h5v15M15 20v-9h5v9"/></svg>',
   star: '<svg viewBox="0 0 24 24"><path d="M12 3.8l2.55 5.17 5.7.83-4.12 4.02.97 5.68L12 16.82 6.9 19.5l.97-5.68L3.75 9.8l5.7-.83z"/></svg>',
+  crew: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8.500" r="3.700"/><path d="M2.500 19.500c.5-4 3-6 6.500-6s6 2 6.500 6M18.500 7v7M15 10.500h7"/></svg>',
+  bell: '<svg viewBox="0 0 24 24"><path d="M6 16.500V11a6 6 0 0 1 12 0v5.500l1.500 2h-15zM10 21h4"/></svg>',
+  hat: '<svg viewBox="0 0 24 24"><path d="M3.500 18h17M6.500 18l1-10.500c3-1.500 6-1.500 9 0l1 10.500M7 13.500c3.500 1 6.500 1 10 0"/></svg>',
+  drop: '<svg viewBox="0 0 24 24"><path d="M12 3.500c2 4 6.500 6.500 6.500 11a6.500 6.500 0 0 1-13 0c0-4.500 4.500-7 6.500-11z"/></svg>',
+  trail: '<svg viewBox="0 0 24 24"><circle cx="17" cy="8" r="3.500"/><path d="M12.500 11L4 19.500M10.500 7.500L5 13M17 14.500L11.500 20"/></svg>',
+  joy: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500"/><path d="M8 13.500c1 4 7 4 8 0zM8.500 9.500h.01M15.500 9.500h.01"/></svg>',
+  box: '<svg viewBox="0 0 24 24"><path d="M4 11V9a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v2M4 11h16v8H4zM10 11h4v3.500h-4z"/></svg>',
+  yes: '<svg viewBox="0 0 24 24"><path d="M5 12.500l4.500 4.500L19 7.500" stroke-width="3.600"/></svg>',
+  bot: '<svg viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 8V4.500M9.500 12.500v1.500M14.500 12.500v1.500M2.500 12v3.500M21.500 12v3.500"/></svg>',
   lock: '<svg viewBox="0 0 24 24"><rect x="5.500" y="11" width="13" height="8.500" rx="2"/><path d="M8.500 11V8a3.500 3.500 0 0 1 7 0v3"/></svg>',
 };
 const pic = (n: string) => `<img src="${art(n)}" alt="">`;
 /** Filled once the sprite pack is loaded. */
 let GEM = '', STAR = '', CRYSTAL = '';
+const CUP = '<svg class="cup" viewBox="0 0 24 24"><path class="f" d="M7 3h10v2h4c0 4.500-1.600 6.900-4.600 7.400-.8 1.600-1.900 2.500-3.200 2.800V18h3.300v2.800h-9V18h3.300v-2.800c-1.300-.3-2.400-1.200-3.200-2.800C4.600 11.900 3 9.500 3 5h4z"/></svg>';
 const WORLD_BG = ['#d98247', '#2f7560', '#4f9cc4', '#75486a', '#4f3c78'];
 /** Player names are the only foreign text in the interface. */
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+/** Look of the shop tiles for trails: colours of the streak and what flies in it. */
+const STREAK: Record<string, [string, string, string]> = { '': ['#35dcff', '#1178ff', '💧'], bubble: ['#d9f8ff', '#6fd3f0', '🔵'], leaf: ['#c9f26b', '#5a9c2c', '🍃'], snow: ['#ffffff', '#8cc8f0', '❄️'], star: ['#fff0a0', '#f0a020', '⭐'], heart: ['#ffb0c8', '#ff3d6e', '❤️'], fire: ['#ffd23c', '#ff3d1f', '🔥'], bolt: ['#fff7b8', '#ffb800', '⚡'], rainbow: ['#ff5d7a', '#5d7aff', '🌈'], gem: ['#ffec8a', '#e09a12', '💰'], comet: ['#ffffff', '#7a5cff', '☄️'] };
+const hours = (ms: number, ru: boolean) => { const m = Math.ceil(ms / 60000); return m > 90 ? `${Math.round(m / 60)} ${ru ? 'ч' : 'h'}` : `${m} ${ru ? 'мин' : 'min'}`; };
+type Tab = 'box' | Shelf;
 const hex = (n: number) => '#' + n.toString(16).padStart(6, '0');
 
 export class UI {
@@ -59,9 +80,22 @@ export class UI {
   private run: Promise<string> = Promise.resolve('');
   private link: Link;
   private friends: Friend[] | null = null;
-  private room: { code: string; you: number; players: Player[]; live: boolean; round: number; over: boolean } | null = null;
+  private room: { code: string; you: number; players: Player[]; live: boolean; round: number; over: boolean; rnd?: boolean; fr?: boolean } | null = null;
   private score: [number, number] = [0, 0];
-  private view: 'lobby' | 'wait' | 'play' | 'end' | '' = '';
+  private view: 'menu' | 'crew' | 'lobby' | 'seek' | 'wait' | 'play' | 'end' | '' = '';
+  /** What the server knows about the player. */
+  private me = { tg: false, bell: false, refs: { code: '', by: '', list: [] } as Refs };
+  private asks: Ask[] = [];
+  /** Since when a random rival is being looked for, ms; 0 when not. */
+  private seeking = 0; private seekers = 0; private nudged = 0;
+  /** Fight against the bot, refereed on the phone. */
+  private spar: Practice | null = null;
+  /** Friendship with the last rival. */
+  private pal: '' | 'sent' | 'wants' | 'both' = '';
+  private vault: ChestShow | null = null;
+  /** The match is decided and its result is about to appear. */
+  private ending = false;
+  private pending: Present[] = [];
   private count = 0;
   private party = new Party();
   private card = new CallCard(this.party);
@@ -95,7 +129,7 @@ export class UI {
       if (document.hidden && this.g.mode !== 'menu' && this.g.mode !== 'duel' && !this.g.paused && !this.g.sim.won && !this.g.sim.dead) this.pause();
     });
     game.hooks = {
-      net: () => {}, duelDead: () => {},
+      net: () => {}, duelDead: () => {}, botDead: (m, k) => this.spar?.died(1, m, k),
       hud: () => this.hud(),
       scene: () => this.scene(),
       win: (gems, launches, ms) => this.win(gems, launches, ms),
@@ -103,9 +137,9 @@ export class UI {
       toast: (ru, en) => this.toast(this.t(ru, en)),
       crystal: (n) => { this.toast(`${this.t('Кристалл', 'Crystal')} №${n}  +25`, CRYSTAL); this.achievements(); },
     };
-    game.hooks.net = (m, now) => this.link.send(m, now);
-    game.hooks.duelDead = (m, k) => this.link.send({ t: 'dead', m, k, round: this.room?.round ?? 0 }, true);
-    this.link = new Link(() => ({ t: 'hi', v: PROTOCOL, init: initData(), guest: this.guest(), skin: save.skin, hat: save.hat, lang: this.lang, room: this.link.room || undefined }));
+    game.hooks.net = (m, now) => this.tell(m, now);
+    game.hooks.duelDead = (m, k) => this.tell({ t: 'dead', m, k, round: this.room?.round ?? 0 }, true);
+    this.link = new Link(() => ({ t: 'hi', v: PROTOCOL, init: initData(), guest: this.guest(), skin: save.skin, hat: save.hat, trail: save.trail, lang: this.lang, room: this.link.room || undefined }));
     this.link.onMessage = (m) => this.onNet(m);
     this.link.onStatus = () => { if (this.view === 'lobby') this.lobby(); };
     this.applySettings();
@@ -128,6 +162,10 @@ export class UI {
     this.screen.style.animation = 'none'; void this.screen.offsetWidth; this.screen.style.animation = '';
     this.actions = new Map(Object.entries(acts));
     this.view = '';
+    this.vault?.stop(); this.vault = null;
+    clearInterval(this.count);
+    // Leaving the fitting room: back to own clothes.
+    this.g.stage = null;
     // Fire and flying emoji belong to the result screen only.
     this.party.stop(); clearInterval(this.heart);
     this.backTo = back;
@@ -141,6 +179,27 @@ export class UI {
   }
   private achievements() {
     checkAchievements().forEach((a, i) => setTimeout(() => { this.toast(`${this.t(a.ru, a.en)}  +${a.prize}`, STAR); sound.play('star', 1); }, 500 + i * 900));
+    this.presents(progressGifts());
+  }
+  /** Everything about the current fight goes to its referee: the server or the training one. */
+  private tell(m: ClientMsg, now = false) { if (this.spar) this.spar.send(m); else this.link.send(m, now); }
+  /** Presents wait for a calm moment. */
+  private presents(list: Present[]) {
+    this.pending.push(...list);
+    if (!this.pending.length || (this.g.mode !== 'menu' && this.view !== 'end')) return;
+    const all = this.pending.splice(0), chest = (k: number) => `<img src="${art(BOXES[k].art)}" alt="">`;
+    all.slice(0, 3).forEach((p, i) => setTimeout(() => {
+      this.toast(`${esc(this.t(p.ru, p.en))}${p.drops ? ` +${p.drops}` : ''}${p.key ? ` · ${this.nameOf(p.key)}` : ''}`, p.box >= 0 ? chest(p.box) : GEM); sound.play('buy'); haptic('success');
+    }, 400 + i * 1000));
+    if (all.length > 3) setTimeout(() => this.toast(this.t(`И ещё подарков: ${all.length - 3}`, `And ${all.length - 3} more presents`), chest(1)), 3400);
+    this.pocket();
+  }
+  private nameOf(key: string) { const [shelf, id] = key.split(':'), g = this.goods(shelf as Shelf).find((q) => q.id === id); return g ? this.t(g.ru, g.en) : ''; }
+  private goods(shelf: Shelf): { id: string; ru: string; en: string }[] { return shelf === 'skin' ? SKINS : shelf === 'hat' ? HATS : shelf === 'trail' ? TRAILS : EMOS; }
+  /** Keeps the number on the chest button true. */
+  private pocket() {
+    const n = document.getElementById('pocket'), k = boxes() + +giftReady();
+    if (n) { n.textContent = String(k); n.hidden = !k; n.closest('.perk')!.classList.toggle('full', k > 0); }
   }
   private wallet() { return `<span class="chip">${GEM}${save.drops}</span>`; }
   private header(title: string) { return `<div class="bar"><button class="btn teal ico" data-a="back" aria-label="${this.t('Назад', 'Back')}">${I.back}</button><h2>${title}</h2>${this.wallet()}</div>`; }
@@ -151,33 +210,39 @@ export class UI {
     if (fresh || this.g.mode !== 'menu') this.g.playMenu();
     guardClose(false);
     const next = this.nextLevel(), logo = ['Stick', 'With It'].map((w, j) => [...w].map((c, i) => (c === ' ' ? ' ' : `<span style="animation-delay:${-(i + j * 5) * 0.23}s">${c}</span>`)).join('')).join('<br>');
-    const gift = save.gift[0] !== today();
     this.show(`
-      <div class="bar">${this.wallet()}<span class="chip">${STAR}${totalStars()}</span><span class="grow"></span>${gift ? `<button class="gift" data-a="gift" aria-label="${this.t('Подарок дня', 'Daily gift')}"><img src="${art('chest')}" alt=""></button>` : ''}</div>
+      <div class="bar">${this.wallet()}<span class="chip">${STAR}${totalStars()}</span></div>
       <h1 class="logo">${logo}</h1><div class="grow"></div>
+      <div class="perks">
+        <button class="perk pop" data-a="crew"><span class="ic">${I.crew}</span><b>+${REF.drops}</b><small>${this.t('Позвать друга', 'Invite')}</small></button>
+        <button class="perk chest pop" data-a="box"><img src="${art('chest')}" alt=""><i id="pocket"></i><small>${this.t('Сундуки', 'Chests')}</small></button>
+      </div>
       <div class="menu">
         <button class="btn blue big play pop" data-a="play">${I.play}<span>${this.t('Играть', 'Play')}<small>${next + 1}. ${this.t(LEVELS[next].ru, LEVELS[next].en)}</small></span></button>
         <div class="modes">
-          <button class="btn pink pop" style="animation-delay:.05s" data-a="duel">${I.swords}<span>${this.t('Дуэль', 'Duel')}<small>${this.t('с другом', 'a friend')}</small></span></button>
+          <button class="btn pink pop" style="animation-delay:.05s" data-a="duel" id="dz">${I.swords}<span>${this.t('Дуэль', 'Duel')}<small></small></span></button>
           <button class="btn pop" style="animation-delay:.1s" data-a="climb">${I.up}<span>${this.t('Подъём', 'Climb')}<small>${save.climb ? save.climb + this.t(' м', ' m') : this.t('на рекорд', 'endless')}</small></span></button>
           <button class="btn pop" style="animation-delay:.15s" data-a="free">${I.globe}<span>${this.t('Мир', 'World')}<small>${this.t('свободный', 'free roam')}</small></span></button>
         </div>
         <nav class="dock pop" style="animation-delay:.2s">
-          ${([['levels', I.star, 'Уровни', 'Levels'], ['shop', I.shop, 'Гардероб', 'Wardrobe'], ['top', I.top, 'Лидеры', 'Leaders'], ['ach', I.cup, 'Награды', 'Awards'], ['set', I.gear, 'Настройки', 'Settings']] as const).map(([a, icon, ru, en]) => `<button data-a="${a}">${icon}${this.t(ru, en)}</button>`).join('')}
+          ${([['levels', I.star, 'Уровни', 'Levels'], ['shop', I.shop, 'Магазин', 'Shop'], ['top', I.top, 'Лидеры', 'Leaders'], ['ach', I.cup, 'Награды', 'Awards'], ['set', I.gear, 'Настройки', 'Settings']] as const).map(([a, icon, ru, en]) => `<button data-a="${a}">${icon}${this.t(ru, en)}</button>`).join('')}
         </nav>
       </div>`, 'clear', {
       duel: () => this.duel(), play: () => this.level(next), climb: () => this.climbMenu(), free: () => this.free(), levels: () => this.levels(),
-      top: () => this.board('day'), shop: () => this.shop('skin'), ach: () => this.ach(), set: () => this.settings(() => this.menu(false)), gift: () => this.gift(),
+      top: () => this.board('day'), shop: () => this.shop('skin'), box: () => this.shop('box'), crew: () => this.crew(() => this.menu(false)), ach: () => this.ach(), set: () => this.settings(() => this.menu(false)),
     }, null);
+    this.view = 'menu';
+    this.pocket(); this.radar(); this.presents(progressGifts());
   }
   private nextLevel() { let i = 0; while (i < LEVELS.length - 1 && save.lv[i]) i++; return i; }
 
-  private gift() {
-    const d = today(), streak = save.gift[0] === d - 1 ? Math.min(save.gift[1] + 1, 7) : 1, prize = 10 + streak * 10;
-    save.gift = [d, streak]; save.drops += prize; persist();
-    sound.play('crystal'); haptic('success');
-    this.show(`<div class="panel"><h2>${this.t('Подарок дня', 'Daily gift')}</h2><img src="${art('chest')}" alt="" style="width:150px;margin:auto" class="gift"><div class="huge">+${prize}</div>
-      <p>${this.t(`День ${streak} из 7. Завтра будет больше!`, `Day ${streak} of 7. More tomorrow!`)}</p><button class="btn blue" data-a="ok">${this.t('Забрать', 'Collect')}</button></div>`, 'shade center', { ok: () => this.menu(false) }, () => this.menu(false));
+  /** Somebody is looking for a fight: the menu and the lobby say so. */
+  private radar() {
+    const b = document.getElementById('dz'), n = this.seekers;
+    if (b) { b.classList.toggle('hot', n > 0); b.querySelector('small')!.textContent = n ? this.t('ищут бой!', 'rival waits!') : save.cups ? rankName(save.cups, this.lang === 'ru') : this.t('онлайн', 'online'); }
+    const l = document.getElementById('near');
+    if (l) l.textContent = n ? this.t(`ищут бой прямо сейчас: ${n}`, `looking for a fight now: ${n}`) : this.t('случайный игрок, на кубки', 'a random player, for cups');
+    document.querySelector('[data-a=find]')?.classList.toggle('hot', n > 0);
   }
 
   levels() {
@@ -192,26 +257,138 @@ export class UI {
     this.screen.querySelector('.now')?.closest('.world')?.scrollIntoView({ block: 'center' });
   }
 
-  private shop(tab: 'skin' | 'hat') {
-    const atlas = this.g.gl.atlas, acts: Record<string, () => void> = { back: () => this.menu(false), skin: () => this.shop('skin'), hat: () => this.shop('hat') };
-    const list = tab === 'skin' ? SKINS : HATS, worn = tab === 'skin' ? save.skin : save.hat;
-    const cards = list.map((s, i) => {
-      const own = s.price === 0 || save.own.includes(tab + ':' + s.id), on = worn === s.id;
+  /* ───────────── shop ───────────── */
+
+  /** The fitting room: things are tried on by the living hero above the shelves. */
+  private shop(tab: Tab, pick = '', scroll = -1) {
+    if (tab === 'box') { this.chests(); return; }
+    if (this.g.mode !== 'menu') this.g.playMenu();
+    const back = () => this.menu(false), worn = { skin: save.skin, hat: save.hat, trail: save.trail, emo: save.emo }[tab], sel = pick || worn, deals = this.deals();
+    const acts: Record<string, () => void> = { back, ...this.tabActs() }, list = tab === 'emo' ? EMOS : this.goods(tab);
+    const tiles = list.map((g, i) => {
+      const w = WARES.find((q) => q.shelf === tab && q.id === g.id), own = owns(tab, g.id, w?.price ?? 0), deal = deals.find((d) => d.ware === w && !own);
       acts['b' + i] = () => {
-        if (!own) {
-          if (save.drops < s.price) { sound.play('deny'); haptic('error'); this.toast(this.t(`Не хватает ${s.price - save.drops}`, `${s.price - save.drops} more needed`), GEM); return; }
-          save.drops -= s.price; save.own.push(tab + ':' + s.id); sound.play('buy'); haptic('success');
-        }
-        if (tab === 'skin') save.skin = s.id; else save.hat = s.id;
-        persist();
-        const y = this.screen.querySelector('.scroll')!.scrollTop;
-        this.shop(tab);
-        this.screen.querySelector('.scroll')!.scrollTop = y;
+        const y = this.screen.querySelector('.goods')!.scrollTop;
+        if (own) { this.wear(tab, tab === 'emo' && worn === g.id ? '' : g.id); this.shop(tab, g.id, y); } else this.shop(tab, g.id, y);
+        if (tab === 'emo') this.sample(i);
       };
-      const pic = 'fx' in s ? `<div class="face ${s.fx === 'rainbow' ? 'rb' : ''}" style="--a:${hex(s.a)};--b:${hex(s.b)}"></div>` : `<div class="hatpic">${s.id ? `<img src="${atlas.icon('hat_' + s.id)}" alt="">` : '—'}</div>`;
-      return `<button class="good ${on ? 'on' : ''}" data-a="b${i}">${pic}${this.t(s.ru, s.en)}<span class="cost ${own ? 'has' : ''}">${on ? this.t('надето', 'wearing') : own ? this.t('надеть', 'wear') : GEM + s.price}</span></button>`;
+      return `<button class="good ${sel === g.id ? 'on' : ''}" data-a="b${i}" style="--r:${w ? RARITY[w.rarity].c : 'transparent'}">${this.picture(tab, g.id)}<span class="nm">${this.t(g.ru, g.en)}</span>${this.price(w, own, tab === 'emo' ? !!worn && worn === g.id : worn === g.id, deal?.price)}${deal ? `<i class="off">−${deal.off}%</i>` : ''}</button>`;
     }).join('');
-    this.show(this.header(this.t('Гардероб', 'Wardrobe')) + `<div class="tabs"><button class="${tab === 'skin' ? 'on' : ''}" data-a="skin">${this.t('Цвета', 'Colours')}</button><button class="${tab === 'hat' ? 'on' : ''}" data-a="hat">${this.t('Шапки', 'Hats')}</button></div><div class="scroll goods">${cards}</div>`, 'solid', acts, acts.back);
+    const g = list.find((q) => q.id === sel), w = WARES.find((q) => q.shelf === tab && q.id === sel), own = !g || owns(tab, sel, w?.price ?? 0), emo = tab === 'emo';
+    this.show(this.header(this.t('Магазин', 'Shop')) + `<div class="window ${emo ? 'plain' : ''}">${emo ? `<div class="panel bare"><div class="ring"><div class="who" id="f0">${this.portrait(save.skin, save.hat, 'happy')}</div><div class="who" id="f1">${this.portrait('peach', 'cap', 'sad')}</div></div></div>` : ''}
+        ${g && (sel || !emo) ? `<div class="tag"><b>${this.t(g.ru, g.en)}</b>${w ? `<small style="color:${RARITY[w.rarity].c}">${this.t(RARITY[w.rarity].ru, RARITY[w.rarity].en)}</small>` : ''}</div>` : `<div class="tag"><small>${this.t('Нажми на реакцию. Купленная всегда под рукой', 'Tap a reaction. A bought one is always at hand')}</small></div>`}</div>
+      <div class="sheet">${this.tabs(tab)}<div class="scroll goods">${tiles}</div>${own ? '' : `<div class="buy">${this.buyButton(w!, deals.find((d) => d.ware === w)?.price, acts, tab)}</div>`}</div>`, 'stage', acts, back);
+    const box = this.screen.querySelector('.goods')!;
+    if (scroll >= 0) { box.scrollTop = scroll; this.screen.style.animation = 'none'; } else this.screen.querySelector('.good.on')?.scrollIntoView({ block: 'center' });
+    if (!emo) {
+      const q = this.screen.querySelector('.window')!.getBoundingClientRect();
+      this.g.stage = { skin: tab === 'skin' ? sel : save.skin, hat: tab === 'hat' ? sel : save.hat, trail: tab === 'trail' ? sel : save.trail, x: (q.left + q.width / 2) / innerWidth, y: (q.top + q.height * 0.62) / innerHeight };
+    }
+  }
+  private tabActs() { return { t_box: () => this.shop('box'), t_skin: () => this.shop('skin'), t_hat: () => this.shop('hat'), t_trail: () => this.shop('trail'), t_emo: () => this.shop('emo') }; }
+  private tabs(on: Tab) {
+    const n = boxes() + +giftReady();
+    return `<nav class="shelves">${([['box', I.box, 'Сундуки', 'Chests'], ['skin', I.drop, 'Цвета', 'Colours'], ['hat', I.hat, 'Шапки', 'Hats'], ['trail', I.trail, 'Следы', 'Trails'], ['emo', I.joy, 'Реакции', 'Reactions']] as const).map(([k, icon, ru, en]) => `<button class="${k === on ? 'on' : ''}" data-a="t_${k}">${icon}${this.t(ru, en)}${k === 'box' && n ? `<i>${n}</i>` : ''}</button>`).join('')}</nav>`;
+  }
+  private deals() {
+    if (save.deal[0] !== today()) { save.deal = [today(), [...save.own]]; persist(); }
+    return dealsOf(...save.deal);
+  }
+  private picture(shelf: Shelf, id: string) {
+    if (shelf === 'emo') return `<div class="emoji">${EMOS.find((e) => e.id === id)!.e}</div>`;
+    if (shelf === 'hat') return `<div class="hatpic">${id ? `<img src="${this.g.gl.atlas.icon('hat_' + id)}" alt="">` : '—'}</div>`;
+    if (shelf === 'trail') { const [a, b, e] = STREAK[id]; return `<div class="streak ${id === 'rainbow' ? 'rb' : ''}" style="--a:${a};--b:${b}"><i>${e}</i></div>`; }
+    const s = SKINS.find((q) => q.id === id)!;
+    return `<div class="face ${s.fx}" style="--a:${hex(s.a)};--b:${hex(s.b)}"></div>`;
+  }
+  private price(w: Ware | undefined, own: boolean, on: boolean, deal?: number) {
+    if (on) return `<span class="cost has">${this.t('надето', 'wearing')}</span>`;
+    if (own) return `<span class="cost has">${this.t('надеть', 'wear')}</span>`;
+    if (w!.from) return `<span class="cost how">${w!.from === 'box' ? this.t('в сундуке', 'in chests') : w!.from === 'ref' ? this.t('за друзей', 'for friends') : this.t('за ранг', 'for a rank')}</span>`;
+    return `<span class="cost">${GEM}${deal ? `<s>${w!.price}</s>${deal}` : w!.price}</span>`;
+  }
+  /** One clear action for the thing being tried on. */
+  private buyButton(w: Ware, deal: number | undefined, acts: Record<string, () => void>, tab: Shelf) {
+    const cost = deal ?? w.price, lack = cost - save.drops, step = REF.steps.find((s) => s.key === keyOf(w.shelf, w.id)), tier = RANK_GIFTS.findIndex((r) => r.key === keyOf(w.shelf, w.id));
+    acts.buy = () => {
+      if (w.from === 'box') { this.shop('box'); return; }
+      if (w.from === 'ref') { this.crew(() => this.shop(tab, w.id)); return; }
+      if (w.from === 'rank') { this.road(() => this.shop(tab, w.id)); return; }
+      if (save.drops < cost) { sound.play('deny'); haptic('error'); this.crew(() => this.shop(tab, w.id)); this.toast(this.t(`Не хватает ${cost - save.drops}`, `${cost - save.drops} more needed`), GEM); return; }
+      const y = this.screen.querySelector('.goods')!.scrollTop;
+      save.drops -= cost; save.own.push(keyOf(w.shelf, w.id)); this.wear(w.shelf, w.id);
+      sound.play('buy'); sound.play('reveal', Math.min(2, w.rarity)); haptic('success');
+      this.shop(tab, w.id, y);
+      const q = this.screen.querySelector('.window')!.getBoundingClientRect();
+      this.party.cheer(q.left + q.width / 2, q.top + q.height * 0.6, RARITY[w.rarity].c);
+    };
+    if (w.from) return `<button class="btn teal wide" data-a="buy">${w.from === 'box' ? `${I.box}${this.t('Только в сундуках', 'Only in chests')}` : w.from === 'ref' ? `${I.crew}${this.t(`Друзей в игре: ${Math.min(refCount(), step!.n)} из ${step!.n}`, `Friends in the game: ${Math.min(refCount(), step!.n)} of ${step!.n}`)}` : `${I.cup}${this.t(`За ранг «${TIERS[tier].ru}»`, `For the ${TIERS[tier].en} rank`)}`}</button>`;
+    return lack > 0 ? `<button class="btn teal wide" data-a="buy">${this.t('Не хватает', 'You need')} ${GEM}${lack}</button>` : `<button class="btn blue wide" data-a="buy">${this.t('Купить', 'Buy')} ${GEM}${cost}</button>`;
+  }
+  private wear(shelf: Shelf, id: string) {
+    if (shelf === 'skin') save.skin = id; else if (shelf === 'hat') save.hat = id; else if (shelf === 'trail') save.trail = id; else save.emo = id;
+    persist(); this.look();
+  }
+  /** Plays a reaction right in the shop. */
+  private sample(i: number) { this.combo[0].n = 0; this.react(i, 0); }
+
+  /* ───────────── chests ───────────── */
+
+  private chests() {
+    const back = () => this.menu(false), acts: Record<string, () => void> = { back, ...this.tabActs(), crew: () => this.crew(() => this.chests()) }, day = streakDay(), ready = giftReady(), ru = this.lang === 'ru';
+    acts.gift = () => { const k = takeGift(); this.unpack(k); };
+    const week = WEEK.map((k, i) => `<span class="${i + 1 < day || (i + 1 === day && !ready) ? 'had' : i + 1 === day ? 'now' : ''}"><img src="${art(BOXES[k].art)}" alt="">${i + 1}</span>`).join('');
+    const cards = BOXES.map((b, k) => {
+      const n = save.box[k];
+      acts['c' + k] = () => {
+        if (!save.box[k] && !buyBox(k)) { sound.play('deny'); haptic('error'); this.toast(this.t(`Не хватает ${b.price - save.drops}`, `${b.price - save.drops} more needed`), GEM); return; }
+        this.unpack(k);
+      };
+      return `<button class="casket k${k} ${n ? 'have' : ''}" data-a="c${k}">${n ? `<i>${n}</i>` : ''}<img src="${art(b.art)}" alt=""><b>${this.t(b.ru, b.en)}</b><small>${this.t('вещь', 'item')} ${Math.round(b.item * 100)}%</small><span class="${n ? 'open' : ''}">${n ? this.t('Открыть', 'Open') : `${GEM}${b.price}`}</span></button>`;
+    }).join('');
+    const deals = this.deals().map((d, i) => {
+      const own = save.own.includes(keyOf(d.ware.shelf, d.ware.id)), g = this.goods(d.ware.shelf).find((q) => q.id === d.ware.id)!;
+      acts['d' + i] = () => this.shop(d.ware.shelf, d.ware.id);
+      return `<button class="good" data-a="d${i}" style="--r:${RARITY[d.ware.rarity].c}">${this.picture(d.ware.shelf, d.ware.id)}<span class="nm">${this.t(g.ru, g.en)}</span>${this.price(d.ware, own, false, d.price)}${own ? '' : `<i class="off">−${d.off}%</i>`}</button>`;
+    }).join(''), night = new Date();
+    night.setHours(24, 0, 0, 0);
+    this.show(this.header(this.t('Магазин', 'Shop')) + `<div class="sheet full">${this.tabs('box')}<div class="scroll">
+      <section class="daily ${ready ? 'ready' : ''}"><div class="week">${week}</div>${ready ? `<button class="btn blue wide" data-a="gift">${this.t('Сундук за сегодня', 'Chest of the day')}</button>` : `<p class="note">${this.t('Завтра будет новый сундук', 'A new chest comes tomorrow')}</p>`}</section>
+      <div class="caskets">${cards}</div>
+      ${deals ? `<h3 class="row">${this.t('Скидки дня', 'Deals of the day')}<small>${hours(+night - Date.now(), ru)}</small></h3><div class="deals">${deals}</div>` : ''}
+      <button class="item call" data-a="crew">${I.crew}<div>${this.t('Позови друга', 'Invite a friend')}<small>${this.t(`+${REF.drops} капель и сундук`, `+${REF.drops} drops and a chest`)}</small></div><img src="${art('box2')}" alt=""></button></div></div>`, 'solid', acts, back);
+  }
+  /** Opens a chest from the pocket; the loot is saved before the show starts. */
+  private unpack(kind: number) {
+    const had = save.drops, loot = openBox(kind);
+    if (!loot) return;
+    const it = loot.item, back = () => this.chests(), key = it && keyOf(it.shelf, it.id);
+    const text = it ? { tap: this.t('Стучи!', 'Knock!'), name: this.nameOf(key!), rarity: this.t(RARITY[it.rarity].ru, RARITY[it.rarity].en), pic: this.picture(it.shelf, it.id) } : { tap: this.t('Стучи!', 'Knock!'), name: '', rarity: '', pic: '' };
+    this.show(`<div class="vault v${kind}" data-a="tap">${chestHtml(kind, `<span class="chip">${GEM}<b data-from="${had}">${had}</b></span>`)}</div>`, 'dark', { tap: () => this.vault?.tap() }, back);
+    const root = this.screen.querySelector<HTMLElement>('.vault')!;
+    this.vault = new ChestShow(root, this.party, kind, loot, text, () => {
+      const next = [2, 1, 0].find((k) => save.box[k] > 0), n = boxes();
+      if (it) this.actions.set('wear', () => { this.wear(it.shelf, it.id); this.shop(it.shelf, it.id); });
+      this.actions.set('next', () => { if (next !== undefined) this.unpack(next); });
+      this.actions.set('ok', back);
+      root.querySelector('.acts')!.innerHTML = `${it ? `<button class="btn blue" data-a="wear">${it.shelf === 'emo' ? this.t('Взять с собой', 'Keep at hand') : this.t('Надеть', 'Wear')}</button>` : ''}${next !== undefined ? `<button class="btn ${it ? '' : 'blue'}" data-a="next">${this.t('Ещё сундук', 'Next chest')} (${n})</button>` : ''}<button class="btn teal" data-a="ok">${this.t('Готово', 'Done')}</button>`;
+    });
+  }
+
+  /* ───────────── friends into the game ───────────── */
+
+  private crew(back: () => void) {
+    const { refs } = this.me, n = refCount(), on = inTelegram();
+    const steps = REF.steps.map((s) => { const [shelf, id] = s.key.split(':') as [Shelf, string]; return `<div class="goal ${n >= s.n ? 'got' : ''}">${this.picture(shelf, id)}<b>${this.nameOf(s.key)}</b><small>${n >= s.n ? this.t('твоё!', 'yours!') : this.t(`${n} из ${s.n} друзей`, `${n} of ${s.n} friends`)}</small></div>`; }).join('');
+    const rows = refs.list.slice().reverse().map((f) => `<div class="item"><i class="dot ${f.ok ? 'on' : ''}"></i><div>${esc(f.name)}<small>${f.ok ? this.t('играет, подарок твой', 'plays, the present is yours') : this.t('подарок придёт после 1-го уровня', 'the present comes after level 1')}</small></div>${f.ok ? I.yes : ''}</div>`).join('');
+    this.show(this.header(this.t('Позови друга', 'Invite a friend')) + `<div class="scroll">
+      <div class="offer"><img src="${art('box2')}" alt=""><div><b>+${REF.drops} ${GEM}</b><small>${this.t('и редкий сундук за каждого друга', 'and a rare chest for every friend')}</small><small>${this.t(`Другу: сундук и +${REF.welcome}`, `Your friend gets a chest and +${REF.welcome}`)}</small></div></div>
+      <button class="btn blue big wide hot" data-a="send">${I.send}${this.t('Отправить ссылку', 'Send the link')}</button>
+      ${on ? '' : `<p class="note">${this.t('Подарки за друзей работают в Telegram', 'Presents for friends work in Telegram')}</p>`}
+      <div class="goals">${steps}</div>${rows}</div>`, 'solid', {
+      back, send: () => share(this.t('💧 Держи сундук с подарком! Липкая капля, дуэли и куча угара. Заходи, сыграем 👇', '💧 Here is a gift chest for you! A sticky droplet, duels and lots of fun. Join me 👇')),
+    }, back);
+    this.view = 'crew';
   }
 
   private ach() {
@@ -272,17 +449,17 @@ export class UI {
   /* ───────────── leaderboard ───────────── */
 
   private board(kind: BoardKind, friends = false) {
-    const back = () => this.menu(this.g.mode !== 'menu'), unit = kind === 'duel' ? '' : this.t(' м', ' m');
+    const back = () => this.menu(this.g.mode !== 'menu'), unit = kind === 'rank' ? '' : this.t(' м', ' m');
     const tab = (k: BoardKind, ru: string, en: string) => `<button class="${k === kind ? 'on' : ''}" data-a="${k}">${this.t(ru, en)}</button>`;
-    this.show(this.header(this.t('Лидеры', 'Leaders')) + `<div class="tabs">${tab('day', 'Сегодня', 'Today')}${tab('climb', 'Рекорд', 'Best')}${tab('duel', 'Дуэли', 'Duels')}</div>
+    this.show(this.header(this.t('Лидеры', 'Leaders')) + `<div class="tabs">${tab('day', 'Сегодня', 'Today')}${tab('climb', 'Рекорд', 'Best')}${tab('rank', 'Ранги', 'Ranks')}</div>
       <div class="scroll ranks" id="ranks"><p class="note">${this.t('Загрузка…', 'Loading…')}</p></div>
       <div class="foot"><div class="tabs"><button class="${friends ? '' : 'on'}" data-a="all">${this.t('Все', 'Everyone')}</button><button class="${friends ? 'on' : ''}" data-a="friends">${this.t('Друзья', 'Friends')}</button></div>
-      <button class="btn blue wide" data-a="play">${kind === 'duel' ? `${I.swords}${this.t('В дуэль', 'Duel')}` : `${I.up}${this.t('Побить', 'Beat it')}`}</button></div>`, 'solid', {
-      back, day: () => this.board('day', friends), climb: () => this.board('climb', friends), duel: () => this.board('duel', friends),
-      all: () => this.board(kind), friends: () => this.board(kind, true), play: () => (kind === 'duel' ? this.duel() : this.climb(kind === 'day')),
+      <button class="btn blue wide" data-a="play">${kind === 'rank' ? `${I.swords}${this.t('В дуэль', 'Duel')}` : `${I.up}${this.t('Побить', 'Beat it')}`}</button></div>`, 'solid', {
+      back, day: () => this.board('day', friends), climb: () => this.board('climb', friends), rank: () => this.board('rank', friends),
+      all: () => this.board(kind), friends: () => this.board(kind, true), play: () => (kind === 'rank' ? this.duel() : this.climb(kind === 'day')),
     }, back);
     const box = document.getElementById('ranks')!;
-    const row = (r: BoardRow) => `<div class="item rank ${r.me ? 'me' : ''} ${r.n < 4 ? 'p' + r.n : ''}"><b>${r.n}</b><div>${esc(r.name)}${r.me ? ` <i>${this.t('это ты', 'you')}</i>` : r.fr ? ` <i>${this.t('друг', 'friend')}</i>` : ''}</div><span>${r.v}${unit}</span></div>`;
+    const row = (r: BoardRow) => `<div class="item rank ${r.me ? 'me' : ''} ${r.n < 4 ? 'p' + r.n : ''}"><b>${r.n}</b>${kind === 'rank' ? badge(r.v) : ''}<div>${esc(r.name)}${r.me ? ` <i>${this.t('это ты', 'you')}</i>` : r.fr ? ` <i>${this.t('друг', 'friend')}</i>` : ''}</div><span>${kind === 'rank' ? CUP : ''}${r.v}${unit}</span></div>`;
     void loadBoard(kind, today(), friends).then((v) => {
       // The player may have switched tabs while the answer was on its way.
       if (!box.isConnected) return;
@@ -319,27 +496,87 @@ export class UI {
     this.link.room = room;
     this.link.open();
     if (room && this.g.mode !== 'menu') this.g.playMenu();
-    this.link.send({ t: 'look', skin: save.skin, hat: save.hat });
+    this.look();
     if (room && this.link.online) this.link.send({ t: 'join', code: room });
     if (room) this.waiting(this.t('Заходим в комнату…', 'Entering the room…'), ''); else this.lobby();
   }
-  private quitDuel() { this.link.send({ t: 'leave' }); this.link.room = ''; this.room = null; clearInterval(this.count); }
+  private look() { this.link.send({ t: 'look', skin: save.skin, hat: save.hat, trail: save.trail }); }
+  private quitDuel() {
+    this.ending = false;
+    if (this.spar) { this.spar.stop(); this.spar = null; } else if (this.room || this.link.room) this.link.send({ t: 'leave' });
+    if (this.seeking) { this.link.send({ t: 'seek', on: false }); this.seeking = 0; }
+    this.link.room = ''; this.room = null; clearInterval(this.count);
+  }
 
   private lobby() {
     const back = () => { this.quitDuel(); if (!inTelegram()) { this.link.close(); this.friends = null; } this.menu(this.g.mode !== 'menu'); }, on = this.link.online, acts: Record<string, () => void> = { back, invite: () => this.link.send({ t: 'create' }) };
     if (this.g.mode !== 'menu') this.g.playMenu();
     guardClose(false);
+    Object.assign(acts, { find: () => this.seek(), road: () => this.road() });
+    const asks = this.asks.map((a, i) => {
+      acts['y' + i] = () => this.link.send({ t: 'answer', k: a.k, yes: true });
+      acts['n' + i] = () => { this.link.send({ t: 'answer', k: a.k, yes: false }); this.asks = this.asks.filter((q) => q !== a); this.lobby(); };
+      return `<div class="item ask">${badge(a.cups)}<div>${esc(a.name)}<small>${this.t('хочет дружить', 'wants to be friends')}</small></div><button class="btn blue small" data-a="y${i}" aria-label="${this.t('Принять', 'Accept')}">${I.yes}</button><button class="x" data-a="n${i}" aria-label="${this.t('Отклонить', 'Decline')}">×</button></div>`;
+    }).join('');
     const rows = (this.friends ?? []).map((f, i) => {
       acts['f' + i] = () => { this.waiting(`${this.t('Зовём', 'Calling')} ${f.name}…`, ''); this.link.send({ t: 'invite', id: f.id }); };
       acts['x' + i] = () => this.link.send({ t: 'unfriend', id: f.id });
       return `<div class="item"><i class="dot ${f.on ? 'on' : ''}"></i><div>${esc(f.name)}<small>${this.t('победы', 'wins')} ${f.w} : ${f.l}</small></div><button class="btn pink small" data-a="f${i}">${I.swords}${this.t('В бой', 'Fight')}</button><button class="x" data-a="x${i}" aria-label="${this.t('Удалить из друзей', 'Remove friend')}">×</button></div>`;
     }).join('');
     this.show(this.header(this.t('Дуэль', 'Duel')) + `<div class="scroll">
+      ${this.meter(save.cups)}
+      <button class="btn blue big wide two" data-a="find">${I.swords}<span>${this.t('Найти соперника', 'Find a rival')}<small id="near"></small></span></button>
+      <button class="btn pink wide" data-a="invite" ${on ? '' : 'disabled'}>${I.send}${on ? this.t('Позвать друга', 'Invite a friend') : this.t('Подключаемся…', 'Connecting…')}</button>
+      ${asks}
       <div class="how"><p>${I.up}${this.t('Продержись дольше', 'Outlast them')}</p><p>${I.ram}${this.t('Сбивай', 'Ram')}</p><p>${I.blot}${this.t(`${INK_COST} капли = клякса`, `${INK_COST} drops = ink`)}</p></div>
-      <button class="btn blue big wide" data-a="invite" ${on ? '' : 'disabled'}>${I.send}${on ? this.t('Позвать друга', 'Invite a friend') : this.t('Подключаемся…', 'Connecting…')}</button>
-      ${rows ? `<h3>${this.t('Друзья', 'Friends')}</h3>${rows}` : `<p class="note">${inTelegram() ? this.t('Друзья появятся здесь', 'Friends will appear here') : this.t('Друзья сохраняются в Telegram', 'Friends are kept in Telegram')}</p>`}</div>`, 'solid', acts, back);
+      ${rows ? `<h3>${this.t('Друзья', 'Friends')}</h3>${rows}` : `<p class="note">${inTelegram() ? this.t('Друзья появятся здесь', 'Friends will appear here') : this.t('Друзья и ранги сохраняются в Telegram', 'Friends and ranks are kept in Telegram')}</p>`}</div>`, 'solid', acts, back);
     this.view = 'lobby';
+    this.radar();
     this.nextCall();
+  }
+
+  /** All ranks with their presents, the current one in the middle of the screen. */
+  private road(back: () => void = () => this.lobby()) {
+    const now = rankOf(save.cups).tier, ru = this.lang === 'ru';
+    this.show(this.header(this.t('Ранги', 'Ranks')) + `<div class="scroll road">${TIERS.map((t, i) => {
+      const g = RANK_GIFTS[i], [shelf, id] = (g.key ?? ':').split(':') as [Shelf, string];
+      return `<div class="item tier ${i === now ? 'me' : i > now ? 'far' : ''}">${badge(i === now ? save.cups : t.at, i, i === now)}<div>${ru ? t.ru : t.en}<small>${i === now ? `${CUP}${save.cups}` : `${CUP}${t.at}`}</small></div>${g.key ? this.picture(shelf, id) : ''}${g.box >= 0 ? `<img src="${art(BOXES[g.box].art)}" alt="">` : ''}${save.peak >= t.at && i ? I.yes : ''}</div>`;
+    }).reverse().join('')}</div><div class="foot"><p class="note">${this.t('Кубки дают дуэли со случайными игроками', 'Duels with random players bring cups')}</p><button class="btn blue wide" data-a="find">${I.swords}${this.t('Найти соперника', 'Find a rival')}</button></div>`, 'solid', { back, find: () => { this.duel(); this.seek(); } }, back);
+    this.screen.querySelector('.tier.me')?.scrollIntoView({ block: 'center' });
+  }
+
+  /* ───────────── random rival ───────────── */
+
+  seek() {
+    const back = () => { this.quitDuel(); this.lobby(); };
+    if (this.g.mode !== 'menu') this.g.playMenu();
+    guardClose(false);
+    if (!this.seeking) { this.seeking = performance.now(); this.link.send({ t: 'seek', on: true }); }
+    this.show(`<div class="search"><div class="sonar"><i></i><i></i><i></i>${this.portrait(save.skin, save.hat, 'happy')}</div>
+      <h2>${this.t('Ищем соперника', 'Looking for a rival')}</h2><p class="clock">0:00</p>
+      <button class="btn" data-a="bot" id="bot" hidden>${I.bot}<span>${this.t('Сыграть с ботом', 'Play a bot')}<small>${this.t('поиск продолжится', 'the search goes on')}</small></span></button>
+      ${this.me.tg ? `<button class="item bell" data-a="bell" role="switch" aria-checked="${this.me.bell}">${I.bell}<div>${this.t('Звать в бой', 'Call me to fight')}<small>${this.t('бот напишет, когда кто-то ищет соперника', 'the bot writes when somebody needs a rival')}</small></div><span class="sw ${this.me.bell ? 'on' : ''}"></span></button>` : ''}
+      <button class="btn teal" data-a="back">${this.t('Отмена', 'Cancel')}</button></div>`, 'solid center', {
+      back, bot: () => this.sparring(),
+      bell: () => { this.me.bell = !this.me.bell; this.link.send({ t: 'bell', on: this.me.bell }); if (this.me.bell) askToWrite(); this.screen.querySelector('.bell .sw')!.classList.toggle('on', this.me.bell); this.screen.querySelector('.bell')!.setAttribute('aria-checked', String(this.me.bell)); },
+    }, back);
+    this.view = 'seek';
+    let beat = 0;
+    const tick = () => {
+      const s = Math.floor((performance.now() - this.seeking) / 1000), c = this.screen.querySelector('.clock');
+      if (!c) return;
+      c.textContent = this.link.online ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : this.t('Подключаемся…', 'Connecting…');
+      const b = document.getElementById('bot')!;
+      if (s >= 7 && b.hidden) { b.hidden = false; b.classList.add('pop'); }
+      if (beat++ % 2 === 0) { sound.play('ping'); haptic('soft'); }
+    };
+    tick(); this.count = window.setInterval(tick, 1000);
+  }
+  /** A fight with the bot while the search goes on: a real rival takes over at any moment. */
+  private sparring() {
+    this.spar = new Practice({ id: '', name: '', skin: save.skin, hat: save.hat, trail: save.trail }, this.lang === 'ru', () => [this.g.metres, this.g.rival?.m ?? 0]);
+    this.spar.onMessage = (m) => this.onNet(m);
+    this.spar.start();
   }
 
   private storyButton() { return canStory() ? `<button class="btn pink" data-a="story">${I.story}${this.t('В сторис', 'To story')}</button>` : ''; }
@@ -370,7 +607,7 @@ export class UI {
         this.unpause = () => {};
         done();
         g.paused = false;
-        if (this.room) this.quitDuel();
+        this.quitDuel();
         this.duel(c.code);
       },
       decline: (late) => { this.link.send({ t: 'decline', code: c.code, late }, true); done(); this.nextCall(); },
@@ -402,11 +639,40 @@ export class UI {
   private onNet(m: ServerMsg) {
     const r = this.room;
     switch (m.t) {
-      case 'me': case 'friends': this.friends = m.friends; if (this.view === 'lobby') this.lobby(); break;
+      case 'me': {
+        this.me = { tg: m.tg, bell: m.bell, refs: m.refs };
+        setRef(m.refs.code);
+        if (m.tg) { save.cups = m.cups; this.presents([...refGifts(m.refs), ...rankGifts(m.peak)]); persist(); }
+        this.friends = m.friends; this.asks = m.asks;
+        // The server has forgotten the search together with the lost connection.
+        if (this.seeking) this.link.send({ t: 'seek', on: true });
+        if (this.view === 'lobby') this.lobby(); else if (this.view === 'crew') this.crew(this.backTo!); else if (this.view === 'menu') { this.pocket(); this.radar(); }
+        break;
+      }
+      case 'friends': {
+        const more = m.asks.length > this.asks.length;
+        this.friends = m.friends; this.asks = m.asks;
+        if (this.view === 'lobby') { const y = this.screen.querySelector('.scroll')?.scrollTop ?? 0; this.lobby(); this.screen.querySelector('.scroll')!.scrollTop = more ? 0 : y; }
+        break;
+      }
+      case 'seek':
+        // One quiet hint for those who are browsing menus; nobody who plays is disturbed.
+        if (m.n && !this.seekers && this.g.mode === 'menu' && this.view !== 'seek' && this.view !== 'menu' && this.view !== 'lobby' && !this.vault && performance.now() - this.nudged > 180_000) { this.nudged = performance.now(); this.toast(this.t('⚔️ Кто-то ищет соперника!', '⚔️ Somebody is looking for a rival!')); }
+        this.seekers = m.n; this.radar();
+        break;
+      case 'pal':
+        this.pal = m.s;
+        if (m.s === 'both') { this.toast(`🤝 ${esc(m.name)}: ${this.t('теперь вы друзья!', 'you are friends now!')}`); sound.play('win'); haptic('success'); if (this.room) this.room.fr = true; }
+        else if (m.s === 'wants') { if (this.room?.live) this.toast(`🤝 ${esc(m.name)} ${this.t('хочет дружить', 'wants to be friends')}`); sound.play('star', 1); haptic('medium'); }
+        this.palButton();
+        break;
       case 'room': {
         const first = !r || r.code !== m.code;
-        this.link.room = m.code;
-        this.room = { ...(first ? { live: false, round: 0, over: false } : r), code: m.code, you: m.you, players: m.players };
+        if (this.spar && m.code !== 'BOT') { this.spar.stop(); this.spar = null; this.toast(this.t('Соперник найден!', 'A rival is here!')); }
+        if (m.rnd) this.seeking = 0;
+        if (first) this.pal = '';
+        this.link.room = this.spar ? '' : m.code;
+        this.room = { ...(first ? { live: false, round: 0, over: false } : r), code: m.code, you: m.you, players: m.players, rnd: m.rnd, fr: m.fr };
         if (first && m.players.length < 2) this.waiting(this.t('Ждём соперника', 'Waiting for a rival'), m.code);
         break;
       }
@@ -430,7 +696,10 @@ export class UI {
       case 'again': this.called = true; this.ignite(); break;
       case 'emo': this.react(m.e, 1); break;
       case 'left':
-        this.link.room = ''; this.room = null; clearInterval(this.count);
+        if (this.spar) break;
+        this.link.room = ''; this.room = null;
+        if (this.ending) break;
+        clearInterval(this.count);
         this.toast(this.t('Соперник вышел', 'Your rival has left'));
         if (this.view === 'end') { this.called = false; this.party.blaze(false); clearInterval(this.heart); this.screen.querySelector('.panel')?.classList.remove('called'); this.screen.querySelector('[data-a=again]')?.remove(); this.title(); } else this.lobby();
         break;
@@ -438,7 +707,8 @@ export class UI {
         // Outside the duel screens a refused connection is nobody's business.
         if (m.e === 'auth') this.link.close();
         if (m.e === 'auth' && !this.room && this.view !== 'lobby' && this.view !== 'wait') break;
-        this.link.room = '';
+        this.link.room = ''; this.seeking = 0;
+        if (this.spar) { this.spar.stop(); this.spar = null; }
         this.toast({ full: this.t('В комнате уже двое', 'The room is full'), gone: this.t('Эта комната уже закрыта', 'This room is closed'), auth: this.t('Открой игру заново из бота', 'Reopen the game from the bot'), wait: this.t('Подожди немного перед новым вызовом', 'Wait a little before calling again') }[m.e]);
         this.room = null; this.lobby();
         break;
@@ -448,11 +718,11 @@ export class UI {
 
   private round(seed: number, ms: number) {
     const r = this.room!, rival = r.players[1 - r.you];
-    this.g.playDuel(seed, r.you, rival, ms, r.round); guardClose(true);
+    this.g.playDuel(seed, r.you, rival, ms, r.round, !!this.spar); guardClose(true);
     this.toasts.textContent = '';
     const quit = () => this.surrender();
     this.show(`<div class="hud"><button class="btn teal ico" data-a="quit" aria-label="${this.t('Выйти', 'Leave')}">${I.home}</button><span class="grow"></span><div class="versus"><span><b id="n0"></b><i id="m0">0</i></span><em id="sc"></em><span><b id="n1"></b><i id="m1">0</i></span></div><span class="grow"></span><span class="ico"></span></div>
-      <div class="count" id="count"></div><button class="btn pink ink" id="ink" data-a="ink" disabled>${I.blot}<span id="am"></span></button>`, 'clear', { quit, ink: () => this.g.throwInk() }, quit);
+      <div class="count" id="count"></div><button class="btn pink ink" id="ink" data-a="ink" disabled>${I.blot}<span id="am"></span></button>${ms > 4600 ? this.meeting(r.players[r.you], rival, ms - 3200) : ''}`, 'clear', { quit, ink: () => this.g.throwInk() }, quit);
     this.view = 'play';
     document.getElementById('n0')!.textContent = this.t('Ты', 'You');
     document.getElementById('n1')!.textContent = rival.name;
@@ -461,6 +731,8 @@ export class UI {
     clearInterval(this.count);
     const tick = () => {
       const left = Math.ceil((end - performance.now()) / 1000), n = Math.min(3, left);
+      // The introduction of the rivals comes first.
+      if (left > 3 && ms > 4600) return;
       if (n === last) return;
       last = n;
       box.innerHTML = n > 0 ? `<b>${n}</b><small>${this.t('Потяни назад и отпусти', 'Pull back and let go')}</small>` : `<b>${this.t('Вверх!', 'Go!')}</b>`;
@@ -469,6 +741,21 @@ export class UI {
     };
     tick(); this.count = window.setInterval(tick, 60);
     this.duelHud();
+    if (ms > 4600) {
+      const v = this.screen.querySelector<HTMLElement>('.meet')!;
+      v.querySelectorAll('.nm').forEach((e, i) => { e.textContent = i ? rival.name : this.t('Ты', 'You'); });
+      sound.play('found'); haptic('heavy');
+      setTimeout(() => { sound.play('boom'); haptic('heavy'); }, 420);
+      setTimeout(() => v.remove(), ms - 3000);
+    }
+  }
+  /** Two rivals slam into the screen before the first round. */
+  private meeting(me: Player, foe: Player, ms: number) {
+    const half = (p: Player, cls: string) => `<div class="side ${cls}">${this.portrait(p.skin, p.hat, 'happy')}<b class="nm"></b>${p.tg ? `<span>${badge(p.cups ?? 0)}${rankName(p.cups ?? 0, this.lang === 'ru')}</span>` : ''}</div>`;
+    return `<div class="meet" style="--T:${ms}ms">${half(me, 'l')}<i>VS</i>${half(foe, 'r')}</div>`;
+  }
+  private portrait(skin: string, hat: string, mood: 'happy' | 'sad') {
+    return face(SKINS.find((q) => q.id === skin) ?? SKINS[0], hat && HATS.some((h) => h.id === hat) ? this.g.gl.atlas.icon('hat_' + hat) : '', mood);
   }
   private duelHud() {
     const g = this.g, set = (id: string, v: string) => { const e = document.getElementById(id); if (e && e.textContent !== v) e.textContent = v; }, u = this.room?.you ?? 0, unit = this.t(' м', ' m');
@@ -499,16 +786,22 @@ export class UI {
       if (box) box.innerHTML = `<b class="${win ? 'new' : 'bad'}">${win ? this.t('Раунд твой!', 'Round won!') : this.t('Раунд проигран', 'Round lost')}</b><small>${line}</small>`;
       return;
     }
-    const prize = win ? 30 : 8;
+    const r = this.room!, spar = !!this.spar, prize = spar ? (win ? 10 : 3) : r.rnd ? (win ? 40 : 10) : win ? 30 : 8, was = save.cups;
+    if (m.cups) { save.cups = m.cups[u]; if (heightOf(save.cups) > heightOf(was)) this.pending.push(...rankGifts(Math.max(save.peak, save.cups))); }
     save.drops += prize;
-    if (win) save.stat.duel = (save.stat.duel ?? 0) + 1;
+    if (win && !spar) save.stat.duel = (save.stat.duel ?? 0) + 1;
     persist();
+    // The rival may leave before the panel is up, and the world with it: remember the looks now.
+    const his = this.g.rival?.skin ?? SKINS[2];
+    this.ending = true;
     setTimeout(() => {
+      if (!this.ending) return;
+      this.ending = false;
       if (this.room && !this.room.over) return;
       const back = () => { this.quitDuel(); this.lobby(); }, acts: Record<string, () => void> = {
         back, again: () => {
           this.asked = true;
-          this.link.send({ t: 'again' }, true);
+          this.tell({ t: 'again' }, true);
           this.party.blaze(false); clearInterval(this.heart);
           const b = this.screen.querySelector<HTMLButtonElement>('[data-a=again]')!;
           b.disabled = true; b.classList.remove('lit'); b.classList.add('wait');
@@ -518,26 +811,72 @@ export class UI {
         story: () => this.story({ top: this.t('Победа в дуэли', 'Duel won'), big: `${m.score[u]} : ${m.score[1 - u]}`, ask: this.t('Кто следующий?', 'Who is next?'), caption: this.t('Кто следующий? ⚔️', 'Who is next? ⚔️') }),
         share: () => share(win ? this.t(`Победил в дуэли ${m.score[u]}:${m.score[1 - u]} в Stick With It. Кто следующий?`, `Won a duel ${m.score[u]}:${m.score[1 - u]} in Stick With It. Who is next?`) : this.t('Меня только что размазали в Stick With It. Отомсти за меня!', 'I just got splattered in Stick With It. Avenge me!')),
       };
-      EMOTES.forEach((_, i) => { acts['e' + i] = () => { this.link.send({ t: 'emo', e: i }, true); this.react(i, 0); }; });
-      const his = this.g.rival?.skin ?? SKINS[2], hat = (id: string) => (HATS.some((h) => h.id === id && id) ? this.g.gl.atlas.icon('hat_' + id) : '');
+      const set = setOf(Date.now()), mine = emoAt(save.emo);
+      if (mine >= 0 && !set.includes(mine)) set.push(mine);
+      for (const i of set) acts['e' + i] = () => { this.tell({ t: 'emo', e: i }, true); this.react(i, 0); };
+      Object.assign(acts, { find: () => { this.quitDuel(); this.seek(); }, pal: () => this.link.send({ t: 'pal' }), road: () => { this.quitDuel(); this.road(); } });
+      const brag = `<button class="btn" data-a="share">${I.send}${this.t('Похвастаться', 'Share')}</button>`, leave = `<button class="btn teal" data-a="back">${this.t('Выйти', 'Leave')}</button>`;
+      // Strangers may become friends; those who already are, and guests, get the usual buttons.
+      const maybe = r.rnd && !r.fr && rival.tg && this.me.tg;
+      const hat = (id: string) => (HATS.some((h) => h.id === id && id) ? this.g.gl.atlas.icon('hat_' + id) : '');
       this.show(`<div class="panel split over"><h2 id="title"></h2>
-        <div class="ring"><div class="who" id="f0">${face(this.g.skin(), hat(save.hat), win ? 'happy' : 'sad')}<small></small></div><div class="huge">${m.score[u]}:${m.score[1 - u]}</div><div class="who" id="f1">${face(his, hat(rival.hat), win ? 'sad' : 'happy')}<small></small></div></div>
-        <div class="facts"><span class="chip">${GEM}+${prize}</span></div>
-        <div class="emotes">${EMOTES.map((e, i) => `<button data-a="e${i}">${e}</button>`).join('')}</div>
+        <div class="ring"><div class="who" id="f0">${face(this.g.skin(), hat(save.hat), win ? 'happy' : 'sad')}<small></small></div><div class="mid"><div class="huge">${m.score[u]}:${m.score[1 - u]}</div><span class="chip">${GEM}+${prize}</span></div><div class="who" id="f1">${face(his, hat(rival.hat), win ? 'sad' : 'happy')}<small></small></div></div>
+        ${m.cups ? this.meter(was, m.diff![u]) : ''}
+        ${spar || (r.rnd && !m.cups) ? `<p class="note">${spar ? this.t('Тренировка, без кубков', 'Training, no cups') : this.t('Этот бой был без кубков', 'No cups for this one')}</p>` : ''}
+        <div class="emotes">${set.map((i) => `<button data-a="e${i}" aria-label="${this.t(EMOS[i].ru, EMOS[i].en)}">${EMOS[i].e}</button>`).join('')}</div><p class="fresh">${this.t('новые через', 'new ones in')} ${hours(setLeft(Date.now()), this.lang === 'ru')}</p>
         ${this.room ? `<button class="btn blue big rematch" data-a="again"><span>${I.again}<em>${this.t('Реванш', 'Rematch')}</em></span></button>` : ''}
-        ${win ? this.storyButton() : ''}
-        <div class="pair"><button class="btn" data-a="share">${I.send}${this.t('Похвастаться', 'Share')}</button><button class="btn teal" data-a="back">${this.t('Выйти', 'Leave')}</button></div></div>`, 'shade center', acts, back);
+        ${maybe ? `<button class="btn pink" data-a="pal" id="pal"></button>` : win && !spar ? this.storyButton() : ''}
+        <div class="pair">${r.rnd || spar ? `<button class="btn" data-a="find">${I.swords}${this.t('Другой соперник', 'New rival')}</button>` : brag}${leave}</div></div>`, 'shade center', acts, back);
       document.querySelector('#f0 small')!.textContent = this.t('Ты', 'You');
       document.querySelector('#f1 small')!.textContent = rival.name;
       this.view = 'end'; this.won = win; this.foe = rival.name; this.asked = false;
       this.combo.forEach((c) => { c.n = 0; });
-      this.title();
+      this.title(); this.palButton();
+      if (m.cups) this.climbMeter(was, save.cups);
       // The rival may have been faster than this very screen.
       if (this.called) this.ignite();
       this.nextCall();
+      this.presents([]);
       this.achievements();
-      setTimeout(askToWrite, 1500);
+      if (!spar) setTimeout(askToWrite, 1500);
     }, 1300);
+  }
+
+  /** Rank with the way to the next step; `diff` is what the match has brought. */
+  private meter(cups: number, diff = 0) {
+    const q = rankOf(cups);
+    return `<button class="meter" data-a="road" id="meter"><span class="em">${badge(cups)}</span><div><b>${rankName(cups, this.lang === 'ru')}</b><div class="prog"><i style="width:${q.p * 100}%"></i></div><small>${CUP}<em>${cups}</em>${q.step ? ` / ${q.to}` : ''}</small></div>${diff ? `<strong class="${diff > 0 ? 'new' : 'bad'}">${diff > 0 ? '+' : '−'}${Math.abs(diff)}</strong>` : ''}</button>`;
+  }
+  /** Runs the bar from the old value to the new one, with a feast on every promotion. */
+  private climbMeter(from: number, to: number) {
+    const box = document.getElementById('meter')!, t0 = performance.now() + 700, ru = this.lang === 'ru';
+    let shown = heightOf(from), beep = 0;
+    const step = () => {
+      if (!box.isConnected) return;
+      const now = performance.now(), u = Math.min(1, Math.max(0, (now - t0) / 1300)), v = Math.round(from + (to - from) * (1 - Math.pow(1 - u, 3))), q = rankOf(v), h = heightOf(v);
+      box.querySelector('em')!.textContent = String(v);
+      box.querySelector<HTMLElement>('.prog i')!.style.width = `${q.p * 100}%`;
+      if (u > 0 && u < 1 && to > from && now - beep > 90) { beep = now; sound.play('coin', Math.floor(u * 9)); }
+      if (h !== shown) {
+        const up = h > shown;
+        shown = h;
+        box.querySelector('.em')!.innerHTML = badge(v); box.querySelector('b')!.textContent = rankName(v, ru);
+        box.querySelector('small')!.innerHTML = `${CUP}<em>${v}</em>${q.step ? ` / ${q.to}` : ''}`;
+        box.classList.remove('up', 'down'); void box.offsetWidth; box.classList.add(up ? 'up' : 'down');
+        sound.play(up ? 'up' : 'down'); haptic(up ? 'success' : 'error');
+        if (up) this.party.mega(rankName(v, ru));
+      }
+      if (u < 1) requestAnimationFrame(step);
+    };
+    if (to < from) setTimeout(() => sound.play('down'), 700);
+    step();
+  }
+  private palButton() {
+    const b = document.getElementById('pal') as HTMLButtonElement | null;
+    if (!b) return;
+    b.disabled = this.pal === 'sent' || this.pal === 'both';
+    b.classList.toggle('hot', this.pal === 'wants');
+    b.textContent = { '': this.t('🤝 Добавить в друзья', '🤝 Add as a friend'), sent: this.t('🤝 Предложение отправлено', '🤝 Offer sent'), wants: this.t('🤝 Хочет дружить! Принять', '🤝 Wants to be friends! Accept'), both: this.t('🤝 Теперь вы друзья', '🤝 You are friends now') }[this.pal];
   }
 
   private title() {
@@ -568,18 +907,22 @@ export class UI {
 
   /** A reaction from me (0) or from the rival (1): both phones play the same scene. */
   private react(e: number, side: 0 | 1) {
-    const kind = KINDS[e], c = this.combo[side], now = performance.now();
-    if (!kind) return;
+    const emo = EMOS[e], c = this.combo[side], now = performance.now();
+    if (!emo || (this.view !== 'end' && !document.getElementById('f0'))) return;
+    const kind = emo.id;
     c.n = now - c.at < 1600 ? c.n + 1 : 1; c.at = now;
     const box = document.getElementById('f' + side), r = box?.getBoundingClientRect(), power = Math.min(c.n, 8), panel = this.screen.querySelector('.panel');
-    act(box, kind);
+    const other = document.getElementById('f' + (1 - side)), q = other?.getBoundingClientRect();
+    act(box, emo.me);
+    if (emo.foe) act(other, emo.foe);
     const shake = (cls: string) => {
-      if (cls === 'squash') { sound.play('clap', power); haptic('rigid'); }
-      panel?.classList.remove('giggle', 'groove', 'quake', 'squash', 'hot');
+      if (cls === 'squash') { if (kind === 'clap') sound.play('clap', power); haptic('rigid'); }
+      panel?.classList.remove('giggle', 'groove', 'quake', 'squash', 'hot', 'spin', 'drowsy');
       if (panel) { void (panel as HTMLElement).offsetWidth; panel.classList.add(cls); }
     };
-    this.party.react(kind, r?.width ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : { x: side ? innerWidth - 60 : 60, y: innerHeight * 0.4 }, c.n, this.lang === 'ru' ? ['ХА', 'ХА-ХА', 'АХАХ', 'ОЙ, НЕ МОГУ'] : ['HA', 'HA-HA', 'LOL', 'I CAN’T'], shake);
-    if (kind !== 'clap') { sound.play(kind === 'fire' ? 'flame' : kind, power); haptic(kind === 'scream' ? 'heavy' : 'medium'); }
+    this.party.react(kind, r?.width ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : { x: side ? innerWidth - 60 : 60, y: innerHeight * 0.4 }, c.n, this.lang === 'ru' ? ['ХА', 'ХА-ХА', 'АХАХ', 'ОЙ, НЕ МОГУ'] : ['HA', 'HA-HA', 'LOL', 'I CAN’T'], shake, q?.width ? { x: q.left + q.width / 2, y: q.top + q.height / 2 } : { x: innerWidth / 2, y: innerHeight * 0.4 }, (who, m) => act(who ? other : box, m), (n, v) => sound.play(n, v));
+    const voice = EMO_SOUND[kind];
+    if (voice) { sound.play(voice, kind === 'clown' ? 1 : power); haptic(kind === 'scream' ? 'heavy' : 'medium'); }
     if (c.n % 5 === 0) {
       const w = this.lang === 'ru' ? ['УГАР!', 'РАЗНОС!', 'ЛЕГЕНДА!', 'ОСТАНОВИСЬ!'] : ['WILD!', 'EPIC!', 'LEGEND!', 'STOP IT!'];
       this.party.mega(w[Math.min(w.length, c.n / 5) - 1]); sound.play('win'); haptic('success');

@@ -3,8 +3,11 @@ import { TAU, clamp, damp, hash2, lerp } from '../core/math.ts';
 import { haptic } from '../platform/telegram.ts';
 import { sound } from '../audio/audio.ts';
 import { Atlas } from '../render/atlas.ts';
-import { Blob, HATS, SKINS, skinColors } from '../render/blob.ts';
-import type { Mood, Skin } from '../render/blob.ts';
+import { Blob, skinColors } from '../render/blob.ts';
+import type { Mood } from '../render/blob.ts';
+import { HATS, SKINS } from './goods.ts';
+import type { Skin } from './goods.ts';
+import { Brain } from './brain.ts';
 import { Effects } from '../render/fx.ts';
 import { GL, mixHex, rgba } from '../render/gl.ts';
 import type { Mesh } from '../render/gl.ts';
@@ -33,6 +36,8 @@ export interface Hooks {
   /** Duel traffic to the rival. */
   net(m: Relay, now: boolean): void;
   duelDead(metres: number, tick: number): void;
+  /** The training rival has popped; nobody else would report it. */
+  botDead(metres: number, tick: number): void;
 }
 interface Rival { p: Player; skin: Skin; blob: Blob; name: LabelTex; x: number; y: number; m: number; size: number }
 interface LabelTex { l: Label; tex: WebGLTexture; w: number; h: number }
@@ -57,6 +62,8 @@ export class Game {
   intro: Intro | null = null;
   rival: Rival | null = null;
   fps = 60;
+  /** Fitting room: things the hero tries on, and where on the screen it stands (shares of the size). */
+  stage: { skin: string; hat: string; trail: string; x: number; y: number } | null = null;
 
   private blob = new Blob();
   private fx = new Effects();
@@ -80,7 +87,7 @@ export class Game {
   private cannonKick = 0;
   private raw = 0;
   private menuT = 0;
-  private duel: DuelSim | null = null; private clock = 0; private round = 0; private sentAt = 0; private heardAt = 0; private lead: number | null = null; private pace = 1; private jumpedAt = 0;
+  private duel: DuelSim | null = null; private clock = 0; private brain: Brain | null = null; private round = 0; private sentAt = 0; private heardAt = 0; private lead: number | null = null; private pace = 1; private jumpedAt = 0;
   /** Rewinds are hidden: the drawn position glides from the old guess to the truth. [me, rival] */
   private glide = [{ x: 0, y: 0 }, { x: 0, y: 0 }]; private popped = [false, false]; private deadSeen = [0, 0];
   private ink = 0; private inkHex = 0; private inkSeed = 0;
@@ -110,7 +117,7 @@ export class Game {
     for (const b of this.sim.bodies) this.freeBody(b);
     for (const l of this.labels) this.gl.freeTexture(l.tex);
     if (this.rival) { this.gl.freeTexture(this.rival.name.tex); this.rival = null; }
-    this.duel = null; this.ink = 0; this.lead = null; this.pace = 1; this.popped = [false, false]; this.deadSeen = [0, 0]; this.glide.forEach((g) => { g.x = g.y = 0; });
+    this.duel = null; this.brain = null; this.ink = 0; this.lead = null; this.pace = 1; this.popped = [false, false]; this.deadSeen = [0, 0]; this.glide.forEach((g) => { g.x = g.y = 0; });
     this.labels = []; this.hints = []; this.stream = null; this.start = null;
     this.fx.clear(); this.blob.reset(); this.blob.size = 1;
     this.aim = null; this.after = 0; this.over = false; this.goo = 1e9; this.runMs = 0; this.metres = 0; this.deaths = 0; this.paused = false; this.acc = 0;
@@ -165,11 +172,12 @@ export class Game {
   }
 
   /** One tower, two blobs, one deterministic world on both phones. */
-  playDuel(seed: number, side: number, rival: Player, ms: number, round: number) {
+  playDuel(seed: number, side: number, rival: Player, ms: number, round: number, bot = false) {
     this.clearWorld();
     this.mode = 'duel';
     this.duel = new DuelSim(seed, side, ms, (c) => this.adopt(c), (c) => c.sim.bodies.forEach((o) => this.freeBody(o)));
     this.sim = this.duel.sim;
+    if (bot) { this.brain = new Brain(this.duel, 1 - side, seed); this.duel.local = true; }
     this.clock = 0; this.round = round; this.sentAt = 0; this.heardAt = performance.now();
     // Twins would be confusing: repaint the rival when both wear the same colour.
     const mine = this.skin().id, id = rival.skin !== mine ? rival.skin : mine === 'peach' ? 'lime' : 'peach', f = this.duel.f[1 - side];
@@ -202,7 +210,7 @@ export class Game {
   }
   private sendDuel(now: boolean) {
     const d = this.duel;
-    if (!d || d.over) return;
+    if (!d || d.over || this.brain) return;
     this.sentAt = performance.now();
     this.hooks.net(d.packet(this.round, this.lead ?? -9999), now);
   }
@@ -260,7 +268,9 @@ export class Game {
     this.stream!.sync(k);
   }
 
-  skin(): Skin { return SKINS.find((s) => s.id === save.skin) ?? SKINS[0]; }
+  skin(): Skin { const id = this.stage?.skin ?? save.skin; return SKINS.find((s) => s.id === id) ?? SKINS[0]; }
+  private hat() { const id = this.stage?.hat ?? save.hat; return HATS.some((h) => h.id === id) ? id : ''; }
+  private trail() { return this.stage?.trail ?? save.trail; }
   private color() { return skinColors(this.skin(), this.time); }
 
   /* ───────────── input ───────────── */
@@ -367,6 +377,7 @@ export class Game {
       const moving = !s.at && !s.cannon && !s.dead;
       this.fx.trailAt(x, y, moving && Math.hypot(s.vx, s.vy) > 260);
       if (moving && Math.random() < dt * 34 && Math.hypot(s.vx, s.vy) > 480) this.fx.add(0, x, y, s.vx * 0.25, s.vy * 0.25, 0.5, 4 + Math.random() * 6, this.color()[0]);
+      if (moving && this.trail() && Math.hypot(s.vx, s.vy) > 200) this.fx.emit(this.trail(), x, y, s.vx, s.vy, dt);
     }
     for (const b of s.bodies) if (b.kind === 'rocket' && b.st === 1) {
       const c = b.ca, n = b.sa;
@@ -464,6 +475,10 @@ export class Game {
     r.blob.size = damp(r.blob.size, r.size, 14, dt);
     const l = Math.hypot(s.x - r.x, s.y - r.y) || 1;
     r.blob.update(dt, r.x, r.y, f.at ? 0 : f.vx, f.at ? 0 : f.vy, f.at ? { x: f.nx, y: f.ny } : null, null, f.at ? { x: (s.x - r.x) / l, y: (s.y - r.y) / l } : { x: f.vx, y: f.vy }, f.at ? 'idle' : f.safe > 0 ? 'scared' : 'fly');
+    const fast = Math.hypot(f.vx, f.vy), away = !f.at && !f.dead && r.size > 0;
+    this.fx.trailAt(r.x, r.y, away && fast > 260, 1);
+    if (away && r.p.trail && fast > 200) this.fx.emit(r.p.trail, r.x, r.y, f.vx, f.vy, dt);
+    this.brain?.think(dt);
     if (now - this.sentAt > 75) this.sendDuel(false);
   }
 
@@ -516,6 +531,7 @@ export class Game {
       return;
     }
     r.size = 0; r.blob.size = 0;
+    if (this.brain && !d.over) this.hooks.botDead(r.m, Math.max(1, d.f[1 - d.side].deadAt));
     this.fx.splash(r.x, r.y, 0, -1, 760, 50, skinColors(r.skin, this.time)[0], 3); this.fx.ring(r.x, r.y, 140, 0xffffff, 0.4);
     sound.play('die');
   }
@@ -570,10 +586,10 @@ export class Game {
     this.menuT -= dt;
     const s = this.sim;
     if (this.menuT > 0 || !s.at) { if (s.dead) { this.menuT = 1.2; s.spawn(-90, -20); this.blob.size = 1; this.after = 0; } return; }
-    this.menuT = 1.5 + Math.random() * 1.6;
+    this.menuT = this.stage ? 0.55 + Math.random() * 0.5 : 1.5 + Math.random() * 1.6;
     const home = s.bodies[0], away = s.x > home.x + 40;
     const a = s.at !== home ? -2.25 : away ? -2 : -1.1;
-    s.launch(Math.cos(a), Math.sin(a), s.at !== home ? 1 : 0.12 + Math.random() * 0.16);
+    s.launch(Math.cos(a), Math.sin(a), s.at !== home ? 1 : this.stage ? 0.24 + Math.random() * 0.1 : 0.12 + Math.random() * 0.16);
   }
 
   private flushEvents() { const e = this.sim.events; for (let i = 0; i < e.length; i++) this.onEvent(e[i]); e.length = 0; }
@@ -631,12 +647,14 @@ export class Game {
     if (this.mode === 'climb' || this.mode === 'duel') tx *= 0.45;
     // On short screens the buttons reach higher, so the hero is lifted clear of them.
     if (this.mode === 'menu') { tx = 60 + Math.sin(this.time * 0.17) * 80; ty = land ? -60 : 60 + Math.max(0, 375 - this.css.h / 2) / this.baseScale(); }
+    // The fitting room keeps the hero in the free part of the screen.
+    if (this.stage && this.mode === 'menu') { const u = this.baseScale() * c.z; tx = s.x * 0.8 - 14 + ((0.5 - this.stage.x) * this.css.w) / u; ty = -62 + ((0.5 - this.stage.y) * this.css.h) / u; }
     const w = aim ? 5 : 6.5, n = Math.max(1, Math.ceil(dt / 0.01)), h = dt / n;
     for (let i = 0; i < n; i++) {
       c.vx += ((tx - c.x) * w * w - 2 * w * c.vx) * h; c.vy += ((ty - c.y) * w * w - 2 * w * c.vy) * h;
       c.x += c.vx * h; c.y += c.vy * h;
     }
-    const z = s.won ? 1.35 : 1 - clamp(sp / 1700, 0, 1) * 0.12 - (aim ? aim.p * 0.14 : 0);
+    const z = this.stage && this.mode === 'menu' ? 1.6 : s.won ? 1.35 : 1 - clamp(sp / 1700, 0, 1) * 0.12 - (aim ? aim.p * 0.14 : 0);
     c.z = damp(c.z, z, s.won ? 3 : 3.4, dt);
     c.roll = damp(c.roll, this.mode === 'menu' ? Math.sin(this.time * 0.3) * 0.02 : clamp(s.at ? 0 : -s.vx * 0.00004, -0.045, 0.045), 3, dt);
     c.shake = damp(c.shake, 0, 9, dt);
@@ -739,15 +757,16 @@ export class Game {
     const [ca] = this.color();
     const rv = this.rival;
     if (rv) {
+      this.fx.drawTrail(gl, skinColors(rv.skin, t)[0], R * 0.8, 1, rv.p.trail);
       rv.blob.draw(gl, rv.skin, HATS.some((h) => h.id === rv.p.hat) ? rv.p.hat : '', false);
       if (rv.size > 0) gl.image(rv.name.tex, rv.x, rv.y - 66, rv.name.w, rv.name.h, 0, rgba(0xffffff, performance.now() - this.heardAt > 1200 ? 0.3 + 0.2 * Math.sin(t * 9) : 0.85));
       // A freshly knocked blob is protected for a moment; the ring shows it to both.
       const d = this.duel!;
       [d.f[d.side], d.f[1 - d.side]].forEach((f, i) => { if (f.safe > 0 && !f.dead) { const b = i ? rv.blob : this.blob; gl.sprite('ring', b.x, b.y, 84, 84, 0, rgba(0xffffff, Math.min(0.55, f.safe / 90))); } });
     }
-    this.fx.drawTrail(gl, ca, R * (this.intro ? 1.5 : 0.8));
+    this.fx.drawTrail(gl, ca, R * (this.intro ? 1.5 : 0.8), 0, this.trail());
     if (this.aim && this.av.p > 0 && s.canLaunch() && !s.cannon) this.drawAim(ca);
-    this.blob.draw(gl, this.skin(), HATS.some((h) => h.id === save.hat) ? save.hat : '', s.charge > 0 && !s.at && !s.cannon);
+    this.blob.draw(gl, this.skin(), this.hat(), s.charge > 0 && !s.at && !s.cannon);
     this.fx.draw(gl);
     if (this.goo < 1e8) this.drawGoo(cx, cy, vr, t);
     if (!this.intro) this.overlay(s, cx, cy, zoom);

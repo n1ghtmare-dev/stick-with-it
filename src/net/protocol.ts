@@ -1,6 +1,10 @@
 /** Messages shared by the game client and the duel server. */
-export interface Player { id: string; name: string; skin: string; hat: string }
-export interface Friend { id: string; name: string; w: number; l: number; on: boolean }
+export interface Player { /** Empty for a random rival: Telegram ids are shown to friends only. */ id: string; name: string; skin: string; hat: string; trail?: string; cups?: number; /** Signed in with Telegram, so may become a friend. */ tg?: boolean }
+export interface Friend { id: string; name: string; w: number; l: number; on: boolean; cups?: number }
+/** Someone wants to be friends; `k` is an opaque key for the answer. */
+export interface Ask { k: string; name: string; cups: number }
+/** Invitations into the game: own link code, who invited the player, whom the player has invited. */
+export interface Refs { code: string; by: string; list: { k: string; name: string; ok: boolean }[] }
 
 /** Tick, kind (0 launch, 1 ink), direction, power. */
 export type PackedInput = [tick: number, kind: number, dx: number, dy: number, p: number];
@@ -12,35 +16,46 @@ export interface DuelPacket { t: 'n'; r: number; k: number; a: number; f: number
 
 /** Relayed between the two players as is. */
 export type Relay = DuelPacket | { t: 'emo'; e: number };
-export const PROTOCOL = 2;
+export const PROTOCOL = 3;
 
 export type ClientMsg = Relay
-  | { t: 'hi'; v: number; init: string; guest: string; skin: string; hat: string; lang: 'ru' | 'en'; room?: string }
+  | { t: 'hi'; v: number; init: string; guest: string; skin: string; hat: string; trail: string; lang: 'ru' | 'en'; room?: string }
   | { t: 'create' } | { t: 'join'; code: string } | { t: 'leave' }
   | { t: 'away'; on: boolean }
-  | { t: 'look'; skin: string; hat: string }
+  | { t: 'look'; skin: string; hat: string; trail: string }
+  /** Look for a random rival, or stop looking. */
+  | { t: 'seek'; on: boolean }
+  /** Offer friendship to the last rival; answer someone's offer; let the bot call when somebody looks for a fight. */
+  | { t: 'pal' } | { t: 'answer'; k: string; yes: boolean } | { t: 'bell'; on: boolean }
   | { t: 'decline'; code: string; late: boolean }
   | { t: 'invite'; id: string } | { t: 'unfriend'; id: string }
   | { t: 'again' } | { t: 'dead'; m: number; round: number; k: number };
 
 export type ServerMsg = Relay
-  | { t: 'me'; id: string; name: string; tg: boolean; friends: Friend[] }
-  | { t: 'friends'; friends: Friend[] }
-  | { t: 'room'; code: string; you: number; players: Player[] }
+  | { t: 'me'; id: string; name: string; tg: boolean; friends: Friend[]; asks: Ask[]; cups: number; peak: number; bell: boolean; refs: Refs }
+  | { t: 'friends'; friends: Friend[]; asks: Ask[] }
+  /** rnd: a random rival; fr: already friends. */
+  | { t: 'room'; code: string; you: number; players: Player[]; rnd?: boolean; fr?: boolean }
+  /** How many others are looking for a fight right now. */
+  | { t: 'seek'; n: number }
+  /** sent: the offer is on its way, both: friends now, wants: the rival offers friendship. */
+  | { t: 'pal'; s: 'sent' | 'both' | 'wants'; name: string }
   | { t: 'go'; seed: number; round: number; ms: number; score: [number, number] }
-  | { t: 'end'; winner: number; score: [number, number]; m: [number, number]; over: boolean }
+  | { t: 'end'; winner: number; score: [number, number]; m: [number, number]; over: boolean; /** Random duels: cups after the match and the change, by seat. */ cups?: [number, number]; diff?: [number, number] }
   | { t: 'again' } | { t: 'left' }
   /** ok: the bot delivered it, live: the friend is in the game right now, busy: in the middle of a fight. */
   | { t: 'invited'; ok: boolean; live: boolean; busy: boolean }
   | { t: 'call'; code: string; from: Player } | { t: 'uncall'; code: string } | { t: 'declined'; late: boolean }
   | { t: 'err'; e: 'full' | 'gone' | 'auth' | 'wait' };
 
-/** Leaderboards: daily route, best climb, duels won. Telegram ids never leave the server. */
-export type BoardKind = 'day' | 'climb' | 'duel';
+/** Leaderboards: daily route, best climb, cups of random duels. Telegram ids never leave the server. */
+export type BoardKind = 'day' | 'climb' | 'rank';
 export interface BoardRow { n: number; name: string; v: number; me: boolean; fr: boolean }
 export interface BoardView { top: BoardRow[]; me: BoardRow | null; total: number }
 
 export const COUNTDOWN = 3400;
+/** The first round against a stranger starts with an introduction. */
+export const MEETING = 5800;
 /** Rounds needed to win a match. */
 export const WINS = 2;
 /** Goo level by round time in seconds: identical on both phones without any traffic. */

@@ -23,7 +23,7 @@ function setup() {
   const client = (id: number, name: string, room?: string) => {
     const log: ServerMsg[] = [], c = rooms.accept({ send: (m) => log.push(structuredClone(m)), close: () => {} });
     const say = (m: ClientMsg) => c.message(m);
-    say({ t: 'hi', v: PROTOCOL, init: id ? sign(id, name) : '', guest: name, skin: 'drop', hat: '', lang: 'ru', room });
+    say({ t: 'hi', v: PROTOCOL, init: id ? sign(id, name) : '', guest: name, skin: 'drop', hat: '', trail: '', lang: 'ru', room });
     const last = <T extends ServerMsg['t']>(t: T) => log.findLast((m) => m.t === t) as Extract<ServerMsg, { t: T }> | undefined;
     return { say, log, last, close: c.close };
   };
@@ -97,7 +97,7 @@ test('a friend who is in the game gets the call on screen and may answer it', ()
   a.say({ t: 'create' });
   const b = client(2, 'Боря', a.last('room')!.code);
   b.say({ t: 'leave' });
-  a.say({ t: 'look', skin: 'gold', hat: 'crown' });
+  a.say({ t: 'look', skin: 'gold', hat: 'crown', trail: 'fire' });
   a.say({ t: 'invite', id: '2' });
   const call = b.last('call')!;
   assert.deepEqual([call.from.name, call.from.skin, call.from.hat], ['Аня', 'gold', 'crown']);

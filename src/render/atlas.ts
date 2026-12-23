@@ -3,7 +3,8 @@ import type { GL } from './gl.ts';
 import { art, loadPack } from '../core/pack.ts';
 import { TAU, rng } from '../core/math.ts';
 
-const SPRITES = ['barrel', 'rocket', 'saw', 'mushroom', 'cannon', 'crawler', 'gem', 'orb', 'star', 'crystal', 'chest'];
+const SPRITES = ['barrel', 'rocket', 'saw', 'mushroom', 'cannon', 'crawler', 'gem', 'orb', 'star', 'crystal',
+  ...['santa', 'tree', 'cap', 'prop', 'duck', 'egg', 'cone', 'cowboy', 'chef', 'cat', 'shroom', 'phones', 'viking', 'wizard', 'pirate', 'unicorn', 'hearts', 'coral'].map((h) => 'hat_' + h)];
 export const BIOMES = ['canyon', 'jungle', 'ice', 'factory', 'cosmos'];
 const SIZE = 2048;
 type Rect = [u0: number, v0: number, u1: number, v1: number];
@@ -118,7 +119,9 @@ export class Atlas {
       for (let i = 0; i < 6; i++) { c.rotate(TAU / 6); c.beginPath(); c.moveTo(0, 0); c.lineTo(0, 20); c.moveTo(-6, 16); c.lineTo(0, 10); c.lineTo(6, 16); c.stroke(); }
     });
     place('leaf', 64, 32, (c) => { c.fillStyle = '#fff'; c.beginPath(); c.moveTo(2, 16); c.quadraticCurveTo(30, -10, 62, 16); c.quadraticCurveTo(30, 42, 2, 16); c.fill(); });
+    place('heart', 64, 60, (c) => { c.fillStyle = '#fff'; c.beginPath(); c.moveTo(32, 57); c.bezierCurveTo(-14, 26, 8, -10, 32, 14); c.bezierCurveTo(56, -10, 78, 26, 32, 57); c.fill(); });
     this.hats(place);
+    if (y + row > SIZE) throw new Error('the atlas is full');
     this.tex = gl.texture(cv);
     this.sheet = cv;
   }

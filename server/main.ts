@@ -44,7 +44,10 @@ function isAgent(q: IncomingMessage) {
 }
 
 const stories = new Stories(), board = new Board(store);
-const rooms = new Rooms({ store, token: env.BOT_TOKEN ?? '', challenge });
+const rooms = new Rooms({
+  store, token: env.BOT_TOKEN ?? '', challenge,
+  note: (kind, to, name) => { const u = store.data.users[to]; if (u) void ask({ note: kind, to, from: name, ru: u.lang === 'ru' }, 60_000); },
+});
 
 /* ───────────── player sessions ───────────── */
 
@@ -102,9 +105,9 @@ async function handle(q: IncomingMessage, r: ServerResponse) {
   if (path === '/agent') {
     if (!isAgent(q)) return json(r, 403);
     if (!post) { agent?.end(); agent = r; return stream(r, () => { if (agent === r) agent = null; }); }
-    const m = await body(q) as { op: string; id: string; name: string; lang: string; src: string; n: number; ok: boolean };
+    const m = await body(q) as { op: string; id: string; name: string; lang: string; src: string; start?: string; n: number; ok: boolean };
     if (m.op === 'admin' && /^\d{1,16}$/.test(String(m.id))) store.setAdmin(String(m.id));
-    if (m.op === 'touch') store.touch(String(m.id), String(m.name), String(m.lang), String(m.src));
+    if (m.op === 'touch') store.touch(String(m.id), String(m.name), String(m.lang), String(m.src), rooms.inviter(String(m.start ?? '')));
     if (m.op === 'forget') { rooms.kick(String(m.id)); store.forget(String(m.id)); }
     if (m.op === 'ack') pending.get(m.n)?.(!!m.ok);
     return json(r, 200, m.op === 'stats' ? store.stats() : {});
@@ -113,7 +116,7 @@ async function handle(q: IncomingMessage, r: ServerResponse) {
   if (path === '/visit' && post) {
     const p = player(q);
     if (!p) return json(r, 403);
-    store.touch(String(p.id), cleanName(p.first_name), p.language_code ?? 'en', sourceOf(p.start));
+    store.touch(String(p.id), cleanName(p.first_name), p.language_code ?? 'en', sourceOf(p.start), rooms.inviter(p.start));
     // Older pages send no body at all.
     const m = await body(q).catch(() => null) as { plat?: unknown; open?: unknown; pr?: unknown } | null;
     store.report(String(p.id), { ...(m ?? {}), un: p.username ?? '' });
@@ -133,14 +136,14 @@ async function handle(q: IncomingMessage, r: ServerResponse) {
   }
   if (path === '/board' && !post) {
     const kind = u.searchParams.get('b') as BoardKind;
-    if (!['day', 'climb', 'duel'].includes(kind)) return json(r, 400);
+    if (!['day', 'climb', 'rank'].includes(kind)) return json(r, 400);
     return json(r, 200, board.view(kind, Number(u.searchParams.get('day')) || 0, String(player(q)?.id ?? ''), u.searchParams.has('f')));
   }
   if ((path === '/run' || path === '/score') && post) {
     const p = player(q);
     if (!p) return json(r, 403);
     const id = String(p.id), m = await body(q) as { day?: number; id?: string; m?: number }, day = Math.floor(Number(m?.day) || 0);
-    store.touch(id, cleanName(p.first_name), p.language_code ?? 'en', sourceOf(p.start));
+    store.touch(id, cleanName(p.first_name), p.language_code ?? 'en', sourceOf(p.start), rooms.inviter(p.start));
     if (path === '/run') { const run = board.open(id, day); return run ? json(r, 200, { id: run }) : json(r, 400); }
     if (!board.submit(id, String(m?.id), Number(m?.m))) return json(r, 400);
     return json(r, 200, board.view(day ? 'day' : 'climb', day, id, false));

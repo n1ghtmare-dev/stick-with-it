@@ -1,5 +1,8 @@
 /** Tiny JSON database: enough for tens of thousands of players, written atomically. */
+import { createHash, randomInt } from 'node:crypto';
 import type { AdminData } from '../src/admin/types.ts';
+import { cupsFor, rankName } from '../src/net/rank.ts';
+import type { Ask, Refs } from '../src/net/protocol.ts';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 
 export type Score = [metres: number, at: number];
@@ -7,15 +10,30 @@ export interface User { name: string; lang: 'ru' | 'en'; src: string; at: number
   /** Telegram username, phone type, days with a visit, seconds in the game, launches of the app. */
   un?: string; plat?: string; days?: number[]; time?: number; opens?: number;
   /** Own report of the game: bit per finished level, stars, drops, app launches of the blob, pops. */
-  pr?: Progress }
+  pr?: Progress;
+  /** Random duels: cups now, the best ever, matches played. */
+  cups?: number; peak?: number; rated?: number;
+  /** Friendship offers waiting for an answer: who and when. */
+  asks?: Record<string, number>;
+  /** Own invitation code, who invited this player, whom this player has invited; `ok` once the newcomer has really played. */
+  code?: string; by?: string; refs?: string[]; ok?: boolean;
+  /** Wants a message when somebody looks for a fight; when the last one was sent. */
+  bell?: boolean; rung?: number }
 export interface Progress { lv: number; stars: number; drops: number; jumps: number; pops: number }
 /** The owner thinks in Moscow days. */
+const ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+export const newCode = () => Array.from({ length: 6 }, () => ABC[randomInt(ABC.length)]).join('');
+/** Lets a player point at another one without learning the Telegram id. */
+const alias = (from: string, to: string) => createHash('sha256').update(`${from}>${to}`).digest('hex').slice(0, 12);
 export const dayOf = (ms: number) => Math.floor((ms + 3 * 3600_000) / 86400_000);
 interface Data { users: Record<string, User>; duels: number; /** Telegram id of the owner. */ admin?: string; /** New players the owner has not been told about yet. */ news: string[]; /** Duels and seconds played per day. */ log: Record<string, { d: number; t: number }>; /** Daily route results by day number. */ days: Record<string, Record<string, Score>> }
 
 export class Store {
   private file: string;
   private dirty = false;
+  private codes = new Map<string, string>();
+  /** An invited newcomer has started to play. */
+  onRef: (inviter: string, newcomer: string) => void = () => {};
   data: Data = { users: {}, duels: 0, days: {}, log: {}, news: [] };
 
   constructor(file: string) {
@@ -24,17 +42,40 @@ export class Store {
     // Wins used to be kept per friend only.
     for (const u of Object.values(this.data.users)) u.wins ??= Object.values(u.friends).reduce((s, [w]) => s + w, 0);
     for (const u of Object.values(this.data.users)) u.days ??= [...new Set([dayOf(u.at), dayOf(u.seen)])];
+    for (const [id, u] of Object.entries(this.data.users)) if (u.code) this.codes.set(u.code, id);
     setInterval(() => this.flush(), 3000).unref();
   }
-  /** Creates or refreshes a player; the traffic source is remembered only once. */
-  touch(id: string, name: string, lang: string, src = ''): User {
-    if (!this.data.users[id] && id !== this.data.admin) this.data.news.push(id);
+  /** Creates or refreshes a player; the traffic source and the inviter are remembered only once. */
+  touch(id: string, name: string, lang: string, src = '', by = ''): User {
+    const fresh = !this.data.users[id];
+    if (fresh && id !== this.data.admin) this.data.news.push(id);
     const now = Date.now(), u = (this.data.users[id] ??= { name, lang: 'en', src, at: now, seen: now, friends: {} });
     u.name = name; u.lang = /^(ru|uk|be|kk|ky|uz|tg|hy|az)/.test(lang) ? 'ru' : 'en'; u.seen = now;
     const d = dayOf(now), days = (u.days ??= []);
     if (days[days.length - 1] !== d) { days.push(d); if (days.length > 180) days.shift(); }
+    const host = fresh && by !== id ? this.data.users[by] : undefined;
+    if (host) { u.by = by; (host.refs ??= []).push(id); this.befriend(id, by); }
     this.dirty = true;
     return u;
+  }
+  /** The code a player puts into invitation links. */
+  codeOf(id: string): string {
+    const u = this.data.users[id];
+    if (!u) return '';
+    if (!u.code) { do u.code = newCode(); while (this.codes.has(u.code)); this.codes.set(u.code, id); this.dirty = true; }
+    return u.code;
+  }
+  byCode(code: string) { return this.codes.get(code) ?? ''; }
+  refs(id: string): Refs {
+    const { users } = this.data, u = users[id];
+    return { code: this.codeOf(id), by: users[u?.by ?? '']?.name ?? '', list: (u?.refs ?? []).filter((r) => users[r]).slice(-100).map((r) => ({ k: alias(r, id), name: users[r].name, ok: !!users[r].ok })) };
+  }
+  /** The inviter is rewarded for a friend who plays, not for a click. */
+  private settled(id: string) {
+    const u = this.data.users[id];
+    if (!u?.by || u.ok) return;
+    u.ok = true; this.dirty = true;
+    this.onRef(u.by, id);
   }
   private today(now = Date.now()) { return (this.data.log[dayOf(now)] ??= { d: 0, t: 0 }); }
   /** Adds time spent in the game. */
@@ -53,6 +94,7 @@ export class Store {
     if (m.open) u.opens = (u.opens ?? 0) + 1;
     if (Array.isArray(m.pr)) { const [lv, stars, drops, jumps, pops] = m.pr as unknown[]; u.pr = { lv: num(lv, 2 ** 30 - 1), stars: num(stars, 90), drops: num(drops, 1e7), jumps: num(jumps, 1e8), pops: num(pops, 1e7) }; }
     this.dirty = true;
+    if (u.pr && u.pr.lv > 0) this.settled(id);
   }
   /** Keeps the best result; `day` is 0 outside the daily route. */
   score(id: string, metres: number, day: number, at: number) {
@@ -70,7 +112,33 @@ export class Store {
     const { users } = this.data;
     if (!users[a] || !users[b] || a === b) return;
     users[a].friends[b] ??= [0, 0]; users[b].friends[a] ??= [0, 0];
+    delete users[a].asks?.[b]; delete users[b].asks?.[a];
     this.dirty = true;
+  }
+  /** Returns true when the offer is new and worth a message. */
+  ask(from: string, to: string): boolean {
+    const { users } = this.data, u = users[to];
+    if (!users[from] || !u || from === to || u.friends[from]) return false;
+    const fresh = !u.asks?.[from];
+    (u.asks ??= {})[from] = Date.now();
+    const all = Object.entries(u.asks).sort((a, b) => b[1] - a[1]);
+    if (all.length > 30) u.asks = Object.fromEntries(all.slice(0, 30));
+    this.dirty = true;
+    return fresh;
+  }
+  asks(id: string): Ask[] {
+    const { users } = this.data;
+    return Object.keys(users[id]?.asks ?? {}).filter((f) => users[f]).map((f) => ({ k: alias(f, id), name: users[f].name, cups: users[f].cups ?? 0 }));
+  }
+  /** Settles an offer by its key; returns the other player when they have become friends. */
+  answer(id: string, key: string, yes: boolean): string {
+    const u = this.data.users[id], from = Object.keys(u?.asks ?? {}).find((f) => alias(f, id) === key);
+    if (!u || !from) return '';
+    delete u.asks![from];
+    this.dirty = true;
+    if (!yes || !this.data.users[from]) return '';
+    this.befriend(id, from);
+    return from;
   }
   unfriend(a: string, b: string) {
     delete this.data.users[a]?.friends[b]; delete this.data.users[b]?.friends[a];
@@ -79,9 +147,14 @@ export class Store {
   /** Erases a player everywhere, other people's friend lists included. */
   forget(id: string) {
     const { users, days } = this.data;
+    if (users[id]?.code) this.codes.delete(users[id].code);
     delete users[id];
     this.data.news = this.data.news.filter((n) => n !== id);
-    for (const u of Object.values(users)) delete u.friends[id];
+    for (const u of Object.values(users)) {
+      delete u.friends[id]; delete u.asks?.[id];
+      if (u.by === id) delete u.by;
+      if (u.refs?.includes(id)) u.refs = u.refs.filter((r) => r !== id);
+    }
     for (const d of Object.values(days)) delete d[id];
     this.dirty = true;
     // A promise to delete should not wait for the next autosave.
@@ -96,6 +169,25 @@ export class Store {
     if (u && this.data.users[loser]) u.wins = (u.wins ?? 0) + 1;
     if (l) l[1]++;
     this.dirty = true;
+    this.settled(winner); this.settled(loser);
+  }
+  /** Moves the cups of a random duel. Both players must be known to the server. */
+  rate(winner: string, loser: string): { won: number; lost: number } | null {
+    const w = this.data.users[winner], l = this.data.users[loser];
+    if (!w || !l || w === l) return null;
+    const a = w.cups ?? 0, b = l.cups ?? 0, won = cupsFor(a, b, true), lost = cupsFor(b, a, false);
+    w.cups = a + won; l.cups = b + lost; w.peak = Math.max(w.peak ?? 0, w.cups);
+    w.rated = (w.rated ?? 0) + 1; l.rated = (l.rated ?? 0) + 1;
+    this.dirty = true;
+    return { won, lost };
+  }
+  setBell(id: string, on: boolean) { const u = this.data.users[id]; if (u) { u.bell = on; this.dirty = true; } }
+  /** Players who asked to be called for a fight and have not been bothered lately. */
+  ringers(now: number, skip: (id: string) => boolean, limit = 8): string[] {
+    const out = Object.entries(this.data.users).filter(([id, u]) => u.bell && now - (u.rung ?? 0) > 3 * 3600_000 && !skip(id)).sort((a, b) => b[1].seen - a[1].seen).slice(0, limit);
+    for (const [, u] of out) u.rung = now;
+    if (out.length) this.dirty = true;
+    return out.map(([id]) => id);
   }
   stats() {
     const all = Object.values(this.data.users), day = Date.now() - 86400000, by = new Map<string, number>();
@@ -112,7 +204,7 @@ export class Store {
       log: Object.entries(log).map(([d, v]): [number, number, number] => [+d, v.d, Math.round(v.t)]),
       users: Object.entries(users).map(([id, u]) => ({
         id, name: u.name, un: u.un ?? '', lang: u.lang, src: u.src, plat: u.plat ?? '', at: u.at, seen: u.seen, on: online(id), days: u.days ?? [], opens: u.opens ?? 0, time: Math.round(u.time ?? 0),
-        lv: u.pr?.lv ?? 0, stars: u.pr?.stars ?? 0, drops: u.pr?.drops ?? 0, jumps: u.pr?.jumps ?? 0, pops: u.pr?.pops ?? 0, best: u.best?.[0] ?? 0, wins: u.wins ?? 0,
+        lv: u.pr?.lv ?? 0, stars: u.pr?.stars ?? 0, drops: u.pr?.drops ?? 0, jumps: u.pr?.jumps ?? 0, pops: u.pr?.pops ?? 0, best: u.best?.[0] ?? 0, wins: u.wins ?? 0, rank: rankName(u.cups ?? 0, true), cups: u.cups ?? 0, refs: (u.refs ?? []).filter((r) => users[r]?.ok).length,
         losses: Object.values(u.friends).reduce((s, [, l]) => s + l, 0), friends: Object.keys(u.friends).map((f) => users[f]?.name).filter(Boolean),
       })).sort((a, b) => b.seen - a.seen).slice(0, 5000),
     };

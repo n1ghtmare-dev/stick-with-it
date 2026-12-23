@@ -14,7 +14,8 @@ const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 export interface Stats { users: number; fresh: number; active: number; duels: number; sources: [string, number][] }
 /** What the bot needs from the outside world. */
 export interface Backend {
-  touch(id: string, name: string, lang: string, src: string): void;
+  /** `start` is the invitation the player came with, if any. */
+  touch(id: string, name: string, lang: string, src: string, start: string): void;
   stats(): Promise<Stats | null>;
   /** Erases the player on the game server. */
   forget(id: string): Promise<boolean>;
@@ -78,7 +79,8 @@ export class Bot {
     if (!m.from || m.chat.type !== 'private' || !m.text) return;
     const id = String(m.from.id), [cmd, arg = ''] = m.text.split(/\s+/), isStart = cmd === '/start';
     const invite = isStart && /^d_[A-Z0-9]{6}$/.test(arg) ? arg.slice(2) : '';
-    const src = invite ? 'friend' : isStart && /^[a-z0-9-]{1,24}$/.test(arg) ? arg : '';
+    const link = isStart && /^[dr]_[A-Z0-9]{6}$/.test(arg) ? arg : '';
+    const src = link ? 'friend' : isStart && /^[a-z0-9-]{1,24}$/.test(arg) ? arg : '';
     const name = cleanName(m.from.first_name), lang = m.from.language_code ?? 'en', ru = isRu(lang), admin = this.api.admin();
     // Someone who came to erase the record must not get a new one for asking.
     if (cmd === '/delete' || cmd === '/delete_yes') {
@@ -86,7 +88,7 @@ export class Bot {
       const ok = await this.api.forget(id);
       return void await this.send(id, ok ? (ru ? 'Готово, данные на сервере удалены.' : 'Done, your data on the server has been erased.') : (ru ? 'Сервер сейчас не отвечает. Попробуй ещё раз через минуту.' : 'The server is not responding. Please try again in a minute.'));
     }
-    this.api.touch(id, name, lang, src);
+    this.api.touch(id, name, lang, src, link);
 
     if (isStart && this.claim && arg === `admin_${this.claim}` && (!admin || admin === id)) {
       this.api.setAdmin(id);
@@ -112,14 +114,14 @@ export class Bot {
       await this.send(id, ru
         ? '<b>Как играть</b>\n\n👆 Потяни назад в любом месте экрана и отпусти, как рогатку\n🧲 Капля липнет почти ко всему\n🫧 Голубой шар даёт ещё один прыжок в воздухе\n⭐ Три звезды: финиш, все капли, мало прыжков\n⚔️ В дуэли врезайся в соперника с разгона, а за 4 капли кидай кляксу'
         : '<b>How to play</b>\n\n👆 Pull back anywhere and let go, like a slingshot\n🧲 The droplet sticks to almost anything\n🫧 A cyan bubble grants one more launch in mid-air\n⭐ Three stars: finish, all drops, few launches\n⚔️ In a duel, ram your rival at speed and throw ink for 4 drops', this.menu(ru));
-    } else await this.greet(id, name, ru);
+    } else await this.greet(id, name, ru, !!link);
   }
 
   private cover = '';
-  private async greet(id: string, name: string, ru: boolean) {
+  private async greet(id: string, name: string, ru: boolean, gift = false) {
     const caption = ru
-      ? `<b>Привет, ${esc(name)}! Это Stick With It 💧</b>\n\nТы липкая капля. Тяни, отпускай и держись за всё подряд.\n\n🏜 <b>30 уровней</b> в пяти мирах\n🌍 <b>Свободный мир</b> с кристаллами\n🧗 <b>Подъём</b> наперегонки с жижей\n⚔️ <b>Дуэль</b> с другом в реальном времени`
-      : `<b>Hi, ${esc(name)}! This is Stick With It 💧</b>\n\nYou are a sticky droplet. Pull, let go and hold on to everything.\n\n🏜 <b>30 levels</b> across five worlds\n🌍 <b>Free world</b> full of crystals\n🧗 <b>Climb</b> away from the rising goo\n⚔️ <b>Duel</b> a friend in real time`;
+      ? `<b>Привет, ${esc(name)}! Это Stick With It 💧</b>\n\nТы липкая капля. Тяни, отпускай и держись за всё подряд.\n\n🏜 <b>30 уровней</b> в пяти мирах\n🌍 <b>Свободный мир</b> с кристаллами\n🧗 <b>Подъём</b> наперегонки с жижей\n⚔️ <b>Онлайн-дуэли</b> с друзьями и случайными соперниками${gift ? '\n\n🎁 Друг подарил тебе <b>сундук</b>, он уже в игре!' : ''}`
+      : `<b>Hi, ${esc(name)}! This is Stick With It 💧</b>\n\nYou are a sticky droplet. Pull, let go and hold on to everything.\n\n🏜 <b>30 levels</b> across five worlds\n🌍 <b>Free world</b> full of crystals\n🧗 <b>Climb</b> away from the rising goo\n⚔️ <b>Online duels</b> with friends and strangers${gift ? '\n\n🎁 Your friend has sent you a <b>chest</b>, it is waiting in the game!' : ''}`;
     const f = new FormData();
     for (const [k, v] of Object.entries({ chat_id: id, caption, parse_mode: 'HTML', reply_markup: JSON.stringify({ inline_keyboard: this.menu(ru) }) })) f.set(k, v);
     // Telegram cannot download from the game host, so the picture is uploaded once and then reused by id.
@@ -134,7 +136,7 @@ export class Bot {
     const text = encodeURIComponent(ru ? 'Липкая капля против гравитации. Попробуй пройти!' : 'A sticky droplet versus gravity. Give it a try!');
     return [
       [{ text: ru ? '▶️ Играть' : '▶️ Play', web_app: { url: GAME } }],
-      [{ text: ru ? '⚔️ Дуэль с другом' : '⚔️ Duel a friend', web_app: { url: `${GAME}?duel=1` } }],
+      [{ text: ru ? '⚔️ Онлайн-дуэль' : '⚔️ Online duel', web_app: { url: `${GAME}?duel=1` } }],
       [{ text: ru ? '💌 Поделиться игрой' : '💌 Share the game', url: `https://t.me/share/url?url=${encodeURIComponent(`https://t.me/${BOT}?startapp=share`)}&text=${text}` }],
     ];
   }
@@ -147,6 +149,16 @@ export class Bot {
     const n = `<b>${esc(from)}</b>`;
     const text = waiting ? (ru ? `⚔️ ${n} уже в комнате и ждёт тебя!` : `⚔️ ${n} is in the room, waiting for you!`) : (ru ? `⚔️ ${n} вызывает тебя на дуэль!` : `⚔️ ${n} challenges you to a duel!`);
     return !!await this.send(to, text, [[{ text: ru ? '⚔️ В бой' : '⚔️ Fight', web_app: { url: `${GAME}?room=${code}` } }]]);
+  }
+
+  /** Short news from the game: a friendship offer, an invited friend who plays, a call to fight. */
+  async note(kind: 'pal' | 'ref' | 'seek', to: string, from: string, ru: boolean): Promise<boolean> {
+    const n = `<b>${esc(from)}</b>`, [text, button, page] = {
+      pal: ru ? [`🤝 ${n} хочет дружить после вашей дуэли!`, '🤝 Ответить', '?duel=1'] : [`🤝 ${n} wants to be friends after your duel!`, '🤝 Answer', '?duel=1'],
+      ref: ru ? [`🎁 ${n} уже в игре! Сундук и 200 капель за приглашение твои.`, '🎁 Забрать', ''] : [`🎁 ${n} is in the game! A chest and 200 drops for the invitation are yours.`, '🎁 Collect', ''],
+      seek: ru ? [`⚔️ ${n} прямо сейчас ищет соперника.`, '⚔️ В бой', '?duel=find'] : [`⚔️ ${n} is looking for a rival right now.`, '⚔️ Fight', '?duel=find'],
+    }[kind];
+    return !!await this.send(to, text, [[{ text: button, web_app: { url: GAME + page } }]]);
   }
 
   /** Tells the owner who has just joined. */

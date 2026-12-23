@@ -3,18 +3,23 @@
  * One transparent canvas that exists only while something moves.
  */
 import { TAU, clamp, lerp } from '../core/math.ts';
-
-export const EMOTES = ['😎', '😂', '😱', '👏', '🔥'];
-export type Emote = 'cool' | 'laugh' | 'scream' | 'clap' | 'fire';
-export const KINDS: Emote[] = ['cool', 'laugh', 'scream', 'clap', 'fire'];
+import { art } from '../core/pack.ts';
+import type { EmoId } from './emotes.ts';
+import { SCENES } from './scenes.ts';
+import type { Stage } from './scenes.ts';
 
 interface Bit {
   img: HTMLCanvasElement; x: number; y: number; vx: number; vy: number; g: number; rot: number; vr: number;
   /** Size over life: from → peak → to. */
   s0: number; s1: number; s2: number; t: number; T: number; bounce: boolean; add: boolean; wobble: number;
+  /** Sideways swing in px, and a point the bit is drawn to in its second half. */
+  sway: number; /** Melts evenly instead of vanishing at the end. */ fade: boolean; home: { x: number; y: number } | null;
 }
-const MAX = 380, rnd = (a: number, b: number) => a + Math.random() * (b - a), any = <T>(a: T[]) => a[Math.floor(Math.random() * a.length)];
-const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** Something painted over (or under) everything for a while: water, frost, darkness. */
+interface Layer { t: number; T: number; draw: (g: CanvasRenderingContext2D, t: number, w: number, h: number) => void }
+export const rnd = (a: number, b: number) => a + Math.random() * (b - a), any = <T>(a: T[]) => a[Math.floor(Math.random() * a.length)];
+const MAX = 380;
+export const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 export class Party {
   readonly canvas = document.createElement('canvas');
@@ -22,9 +27,11 @@ export class Party {
   readonly frame = document.createElement('div');
   private g = this.canvas.getContext('2d')!;
   private bits: Bit[] = [];
+  private layers: Layer[] = [];
   private cache = new Map<string, HTMLCanvasElement>();
   private timers = new Set<number>();
-  private raf = 0; private last = 0; private w = 0; private h = 0; private spawn = 0;
+  private raf = 0; private last = 0; private spawn = 0;
+  w = 0; h = 0;
   /** Frame fire: current and wanted strength, plus a short flare from the fire reaction. */
   private heat = 0; private want = 0; private flare = 0;
   /** Elements that throw sparks while the frame burns. */
@@ -39,8 +46,17 @@ export class Party {
     if (!c) { c = document.createElement('canvas'); c.width = c.height = size; const g = c.getContext('2d')!; g.translate(size / 2, size / 2); draw(g, size); this.cache.set(key, c); }
     return c;
   }
-  private emoji(e: string) { return this.sprite(e, 176, (g) => { g.font = '132px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(e, 0, 8); }); }
-  private word(w: string, color: string) {
+  /** A packed picture; empty until the browser has decoded it. */
+  pic(name: string) {
+    let i = this.pics.get(name);
+    if (!i) { i = new Image(); i.src = art(name); this.pics.set(name, i); }
+    if (!i.complete || !i.naturalWidth) return this.glow('#ffd257');
+    const k = 116 / Math.max(i.naturalWidth, i.naturalHeight), w = i.naturalWidth * k, h = i.naturalHeight * k;
+    return this.sprite('pic' + name, 128, (g) => g.drawImage(i, -w / 2, -h / 2, w, h));
+  }
+  private pics = new Map<string, HTMLImageElement>();
+  emoji(e: string) { return this.sprite(e, 176, (g) => { g.font = '132px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(e, 0, 8); }); }
+  word(w: string, color: string) {
     return this.sprite(w + color, 420, (g) => {
       g.font = '700 110px "Balsamiq Sans", sans-serif';
       const k = Math.min(1, 380 / g.measureText(w).width);
@@ -48,7 +64,7 @@ export class Party {
       g.lineWidth = 22; g.strokeStyle = '#0b1c26'; g.strokeText(w, 0, 0); g.fillStyle = color; g.fillText(w, 0, 0);
     });
   }
-  private glow(color: string) {
+  glow(color: string) {
     return this.sprite('glow' + color, 128, (g) => { const r = g.createRadialGradient(0, 0, 0, 0, 0, 64); r.addColorStop(0, color); r.addColorStop(0.35, color + '88'); r.addColorStop(1, color + '00'); g.fillStyle = r; g.fillRect(-64, -64, 128, 128); });
   }
   /** A flame tongue: a stack of shrinking soft discs, yellow at the root and red at the tip. */
@@ -63,25 +79,46 @@ export class Party {
       }
     });
   }
-  private rays() {
-    return this.sprite('rays', 512, (g) => {
-      const colors = ['#ffd257', '#ff4f93', '#2fbcff', '#8dfca0'];
-      for (let i = 0; i < 16; i++) { const a = (i / 16) * TAU; g.fillStyle = colors[i % 4]; g.globalAlpha = 0.5; g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, 250, a, a + TAU / 32); g.fill(); }
+  rays(colors = ['#ffd257', '#ff4f93', '#2fbcff', '#8dfca0']) {
+    return this.sprite('rays' + colors.join(), 512, (g) => {
+      for (let i = 0; i < 16; i++) { const a = (i / 16) * TAU; g.fillStyle = colors[i % colors.length]; g.globalAlpha = 0.5; g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, 250, a, a + TAU / 32); g.fill(); }
       g.globalAlpha = 1; g.globalCompositeOperation = 'destination-in';
       const r = g.createRadialGradient(0, 0, 20, 0, 0, 250); r.addColorStop(0, '#fff'); r.addColorStop(1, '#fff0'); g.fillStyle = r; g.fillRect(-256, -256, 512, 512);
     });
   }
-  private scrap(color: string) { return this.sprite('scrap' + color, 24, (g) => { g.fillStyle = color; g.fillRect(-9, -6, 18, 12); }); }
-
-  private add(img: HTMLCanvasElement, x: number, y: number, o: Partial<Bit>) {
-    if (this.bits.length >= MAX) this.bits.shift();
-    this.bits.push({ img, x, y, vx: 0, vy: 0, g: 0, rot: 0, vr: 0, s0: 0, s1: 40, s2: 0, t: 0, T: 1, bounce: false, add: false, wobble: 0, ...o });
+  /** Soft ring for shock waves. */
+  wave(color: string) { return this.sprite('wave' + color, 256, (g) => { g.strokeStyle = color; for (const [w, a, r] of [[4, 0.9, 118], [12, 0.4, 114], [26, 0.18, 106]]) { g.lineWidth = w; g.globalAlpha = a; g.beginPath(); g.arc(0, 0, r, 0, TAU); g.stroke(); } }); }
+  /** An uneven blot with drops around it. */
+  blot(color: string, k: number) {
+    return this.sprite('blot' + color + k, 220, (g) => {
+      g.fillStyle = color; g.beginPath();
+      for (let i = 0; i <= 40; i++) { const a = (i / 40) * TAU, r = 58 + 16 * Math.sin(a * 5 + k) + 13 * Math.sin(a * 3 + k * 2.3) + 7 * Math.sin(a * 9 + k); g.lineTo(Math.cos(a) * r, Math.sin(a) * r); }
+      g.fill();
+      for (let i = 0; i < 7; i++) { const a = i * 0.9 + k, r = 88 + ((i * 13 + k * 7) % 16); g.beginPath(); g.arc(Math.cos(a) * r, Math.sin(a) * r, 3 + ((i * 5 + k) % 6), 0, TAU); g.fill(); }
+      g.globalAlpha = 0.35; g.fillStyle = '#fff'; g.beginPath(); g.ellipse(-20, -28, 17, 8, -0.6, 0, TAU); g.fill();
+    });
   }
-  private later(ms: number, f: () => void) { const id = window.setTimeout(() => { this.timers.delete(id); f(); this.wake(); }, ms); this.timers.add(id); }
+  /** A block of ice: not every phone has such an emoji. */
+  ice() {
+    return this.sprite('ice', 200, (g) => {
+      const q = g.createLinearGradient(-80, -80, 80, 80); q.addColorStop(0, 'rgba(236, 252, 255, .85)'); q.addColorStop(0.5, 'rgba(140, 214, 255, .5)'); q.addColorStop(1, 'rgba(70, 160, 240, .75)');
+      g.fillStyle = q; g.strokeStyle = '#e9fbff'; g.lineWidth = 7; g.beginPath(); g.roundRect(-84, -84, 168, 168, 26); g.fill(); g.stroke();
+      g.strokeStyle = 'rgba(255, 255, 255, .85)'; g.lineWidth = 9; g.lineCap = 'round'; g.beginPath(); g.moveTo(-58, -14); g.lineTo(-14, -58); g.moveTo(-58, 20); g.lineTo(-40, 2); g.stroke();
+    });
+  }
+  scrap(color: string) { return this.sprite('scrap' + color, 24, (g) => { g.fillStyle = color; g.fillRect(-9, -6, 18, 12); }); }
+
+  add(img: HTMLCanvasElement, x: number, y: number, o: Partial<Bit>) {
+    if (this.bits.length >= MAX) this.bits.shift();
+    this.bits.push({ img, x, y, vx: 0, vy: 0, g: 0, rot: 0, vr: 0, s0: 0, s1: 40, s2: 0, t: 0, T: 1, bounce: false, add: false, wobble: 0, sway: 0, fade: false, home: null, ...o });
+  }
+  layer(T: number, draw: Layer['draw']) { this.layers.push({ t: 0, T, draw }); }
+  later(ms: number, f: () => void) { const id = window.setTimeout(() => { this.timers.delete(id); f(); this.wake(); }, ms); this.timers.add(id); }
 
   /* ───────────── loop ───────────── */
 
-  private wake() {
+  big() { return Math.min(this.w, this.h); }
+  wake() {
     if (this.raf) return;
     this.last = performance.now();
     this.resize();
@@ -89,12 +126,12 @@ export class Party {
       const dt = clamp((now - this.last) / 1000, 0.001, 0.04);
       this.last = now;
       this.draw(dt);
-      if (this.bits.length || this.heat > 0.01 || this.want > 0) this.raf = requestAnimationFrame(loop);
+      if (this.bits.length || this.layers.length || this.heat > 0.01 || this.want > 0) this.raf = requestAnimationFrame(loop);
       else { this.raf = 0; this.g.clearRect(0, 0, this.w, this.h); this.frame.style.opacity = '0'; }
     };
     this.raf = requestAnimationFrame(loop);
   }
-  private resize() {
+  resize() {
     const k = Math.min(devicePixelRatio || 1, 1.5), w = innerWidth, h = innerHeight;
     if (this.w !== w || this.h !== h || !this.canvas.width) { this.w = w; this.h = h; this.canvas.width = Math.round(w * k); this.canvas.height = Math.round(h * k); }
     this.g.setTransform(k, 0, 0, k, 0, 0);
@@ -108,10 +145,13 @@ export class Party {
     this.heat = lerp(this.heat, Math.max(this.want, Math.min(1.5, this.flare)), 1 - Math.exp(-6 * dt));
     if (this.heat > 0.01) this.burn(dt);
     this.frame.style.opacity = String(clamp(this.heat, 0, 1));
+    for (const l of this.layers) { l.t += dt / l.T; if (l.t < 1) { g.save(); l.draw(g, l.t, this.w, this.h); g.restore(); } }
+    this.layers = this.layers.filter((l) => l.t < 1);
     for (const b of this.bits) {
       b.t += dt / b.T;
       if (b.t >= 1) continue;
       b.vy += b.g * dt; b.x += b.vx * dt; b.y += b.vy * dt; b.rot += b.vr * dt;
+      if (b.home && b.t > 0.4) { const q = 1 - Math.exp(-dt * 34 * (b.t - 0.36)); b.x += (b.home.x - b.x) * q; b.y += (b.home.y - b.y) * q; b.vx *= 0.9; b.vy *= 0.9; }
       const s = b.t < 0.22 ? lerp(b.s0, b.s1, 1 - Math.pow(1 - b.t / 0.22, 3)) : lerp(b.s1, b.s2, Math.pow((b.t - 0.22) / 0.78, 3));
       if (b.bounce) {
         const r = s * 0.36;
@@ -119,8 +159,8 @@ export class Party {
         if ((b.x < r && b.vx < 0) || (b.x > w - r && b.vx > 0)) b.vx *= -0.8;
       }
       g.globalCompositeOperation = b.add ? 'lighter' : 'source-over';
-      g.globalAlpha = clamp((1 - b.t) * 4, 0, 1);
-      g.translate(b.x + (b.wobble ? rnd(-b.wobble, b.wobble) : 0), b.y + (b.wobble ? rnd(-b.wobble, b.wobble) : 0)); g.rotate(b.rot);
+      g.globalAlpha = b.fade ? (1 - b.t) ** 1.5 : clamp((1 - b.t) * 4, 0, 1);
+      g.translate(b.x + (b.sway ? Math.sin(b.t * 9 + b.T * 40) * b.sway : 0) + (b.wobble ? rnd(-b.wobble, b.wobble) : 0), b.y + (b.wobble ? rnd(-b.wobble, b.wobble) : 0)); g.rotate(b.rot);
       g.drawImage(b.img, -s / 2, -s / 2, s, s);
       g.rotate(-b.rot);
       const k = this.canvas.width / this.w; g.setTransform(k, 0, 0, k, 0, 0);
@@ -154,14 +194,15 @@ export class Party {
     if (on) { this.flare = Math.max(this.flare, 1.5); this.wake(); }
   }
   /** Everything off at once, for leaving the screen. */
-  stop() { this.want = this.flare = 0; for (const t of this.timers) clearTimeout(t); this.timers.clear(); this.bits.length = 0; }
+  stop() { this.want = this.flare = 0; for (const t of this.timers) clearTimeout(t); this.timers.clear(); this.bits.length = 0; this.layers.length = 0; }
 
   /**
    * Plays a reaction coming out of a face. `n` is the combo length: more taps, more madness.
    * `hit` is called on every beat that should shake the panel.
    */
-  react(kind: Emote, at: { x: number; y: number }, n: number, words: string[], hit: (cls: string) => void) {
+  react(kind: EmoId, at: { x: number; y: number }, n: number, words: string[], hit: (cls: string) => void, foe: { x: number; y: number } = at, mood: Stage['mood'] = () => {}, sound: Stage['sound'] = () => {}) {
     const { w, h } = (this.resize(), this), p = Math.min(n, 8), many = calm ? 0.4 : 1, dir = at.x < w / 2 ? 1 : -1, big = Math.min(w, h), count = (v: number) => Math.round(v * many);
+    SCENES[kind]?.(this, { x: at.x, y: at.y, foe, n, p, w, h, dir, big, count, hit, mood, sound, ru: words[0] === 'ХА' });
     switch (kind) {
       case 'laugh':
         for (let i = 0; i < count(8 + p * 4); i++) this.add(this.emoji(i % 4 ? '😂' : '🤣'), at.x, at.y, { vx: dir * rnd(-90, 420), vy: -rnd(380, 820), g: 1500, vr: rnd(-7, 7), s1: rnd(34, 52 + p * 5), s2: 24, T: rnd(1.7, 2.7), bounce: true });
@@ -197,6 +238,13 @@ export class Party {
         break;
     }
     if (n > 1) this.add(this.word('×' + n, n >= 10 ? '#ff7bf2' : n >= 5 ? '#ff8a4c' : '#ffd257'), clamp(at.x, 70, w - 70), Math.max(60, at.y - 70), { s0: 60, s1: 130 + p * 12, s2: 100, vy: -46, T: 0.9 });
+    this.wake();
+  }
+  /** A small feast for a purchase. */
+  cheer(x: number, y: number, color: string) {
+    this.resize();
+    this.add(this.wave(color), x, y, { fade: true, s0: 40, s1: 300, s2: 460, T: 0.6, add: true });
+    for (let i = 0; i < (calm ? 12 : 40); i++) { const a = Math.random() * TAU, v = rnd(120, 520); this.add(i % 3 ? this.glow(color) : this.emoji(any(['✨', '⭐'])), x, y, { vx: Math.cos(a) * v, vy: Math.sin(a) * v - 120, g: 520, vr: rnd(-6, 6), s0: 10, s1: rnd(18, 40), s2: 6, T: rnd(0.7, 1.4), add: i % 3 > 0 }); }
     this.wake();
   }
   /** Every fifth tap in a row. */

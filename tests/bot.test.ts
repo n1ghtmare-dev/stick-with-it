@@ -107,3 +107,17 @@ test('the owner learns about new players, one by one or as a crowd', async () =>
   await bot.news({ fresh: [one, { ...one, id: '43', un: '', plat: '' }], more: 5, users: 17 });
   assert.match(calls.at(-1)!.text, /Новые игроки: 7[^]*пока только в боте[^]*и ещё 5/);
 });
+
+test('a personal link is a friend with a present, and the bot passes short news on', async () => {
+  const { bot, calls, seen, say } = setup();
+  await say('/start r_ABC234');
+  assert.deepEqual(seen[0].slice(3), ['friend', 'r_ABC234']);
+  assert.match(calls[0].text, /сундук/);
+  await say('/start tiktok', 6);
+  assert.equal(seen[1][4], '');
+  assert.doesNotMatch(calls[1].text, /сундук/);
+  assert.ok(await bot.note('pal', '5', 'Боря <b>', true) && await bot.note('seek', '5', 'Боря', true) && await bot.note('ref', '5', 'Bob', false));
+  assert.match(calls[2].text, /&lt;b&gt;.*хочет дружить/);
+  assert.match(calls[3].keyboard, /duel=find/);
+  assert.match(calls[4].text, /200 drops/);
+});

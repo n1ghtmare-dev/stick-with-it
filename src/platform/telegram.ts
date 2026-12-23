@@ -109,7 +109,10 @@ export function askToWrite() {
   } catch { /* storage or method unavailable */ }
 }
 
-export function share(text: string, url = appLink('share')) {
+/** Personal code: every link shared from the game brings its owner a present for the friend. */
+let ref = '';
+export const setRef = (code: string) => { ref = code; };
+export function share(text: string, url = appLink(ref ? `r_${ref}` : 'share')) {
   const link = `https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`;
   if (app) app.openTelegramLink(link);
   else window.open(link, '_blank', 'noopener');

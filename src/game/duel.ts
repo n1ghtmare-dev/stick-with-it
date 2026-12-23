@@ -48,6 +48,13 @@ function copy(from: Fighter, to: Fighter) {
   for (const k of OWN) b[k] = a[k];
 }
 
+/** Both blobs need free sky at the start: whatever hangs low over their heads goes away. */
+function clearStart(b: Builder) {
+  const s = b.sim, home = s.bodies[0], low = new Set(s.bodies.filter((o) => o !== home && [-110, 110].some((x) => near(o, x, -110, 125))));
+  s.bodies = s.bodies.filter((o) => !low.has(o));
+  s.hazards = s.hazards.filter((h) => !(h.body && low.has(h.body)) && [-110, 110].every((x) => hyp(h.x - x, h.y + 110) > 200));
+}
+
 export interface DuelEvent extends SimEvent { side: number; tick: number }
 interface Input { tick: number; side: number; kind: number; dx: number; dy: number; p: number }
 interface Snap { tick: number; f: [Fighter, Fighter]; rest: number; bodies: Body[]; bn: number[]; picks: Pick[]; pn: number[] }
@@ -68,6 +75,8 @@ export class DuelSim {
   /** Diagnostics: rewinds, replayed ticks and forced corrections. */
   stats = { rewinds: 0, replayed: 0, fixes: 0 };
   over = false;
+  /** Training: the rival lives on this very phone, so everything is known at once. */
+  local = false;
   onChunk: (b: Builder) => void = () => {};
   onDrop: (b: Builder) => void = () => {};
 
@@ -115,7 +124,7 @@ export class DuelSim {
     const top = Math.min(this.f[0].y, this.f[1].y), high = Math.max(this.high, Math.floor(Math.max(0, -top) / CLIMB_CHUNK) + 2);
     const low = Math.max(this.low, Math.floor(Math.max(0, -this.goo()) / CLIMB_CHUNK) - 2);
     if (high === this.high && low === this.low) return;
-    for (let i = this.high + 1; i <= high; i++) { const b = climbChunk(i, this.seed); this.chunks.set(i, b); this.onChunk(b); }
+    for (let i = this.high + 1; i <= high; i++) { const b = climbChunk(i, this.seed); if (!i) clearStart(b); this.chunks.set(i, b); this.onChunk(b); }
     for (let i = this.low; i < low; i++) { const b = this.chunks.get(i); this.chunks.delete(i); if (b) this.onDrop(b); }
     this.high = high; this.low = low;
     const s = this.sim, all = [...this.chunks.values()];
@@ -166,8 +175,14 @@ export class DuelSim {
 
   advance(tick: number) {
     while (this.tick < tick) this.step();
+    if (this.local) this.heard = this.tick + DELAY;
     this.use(this.side);
   }
+  /** An input of the training rival. */
+  inject(kind: 0 | 1, dx = 0, dy = 0, p = 0) { this.add({ tick: this.tick + DELAY, side: 1 - this.side, kind, dx, dy, p }); this.trim(); }
+  /** Where a launch of the given blob would go. */
+  aim(side: number, dx: number, dy: number, p: number, out: Float32Array): number { this.use(side); const n = this.sim.preview(dx, dy, p, out); this.use(this.side); return n; }
+  private trim() { const old = this.snaps[0]?.tick ?? 0; if (this.inputs.length > 60) this.inputs = this.inputs.filter((i) => i.tick >= old); }
 
   private step() {
     const s = this.sim, T = this.tick;
@@ -324,7 +339,7 @@ export class DuelSim {
     if (from < this.tick) this.replay(from);
     this.verify(m.s);
     const old = this.snaps[0]?.tick ?? 0;
-    if (this.inputs.length > 60) this.inputs = this.inputs.filter((i) => i.tick >= old);
+    this.trim();
     for (const k of this.fixes.keys()) if (k < old) this.fixes.delete(k);
   }
 

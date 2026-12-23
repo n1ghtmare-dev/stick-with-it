@@ -10,6 +10,9 @@ const MOODS: Mood[] = [
   { root: 207.7, scale: [0, 2, 6, 7, 9], bpm: 72, wave: 'sine', chords: [0, 2, 1, 3] },
 ];
 
+export type SoundName = 'stick' | 'launch' | 'air' | 'bounce' | 'gem' | 'orb' | 'crystal' | 'die' | 'win' | 'portal' | 'cannon' | 'fire' | 'ignite' | 'boom' | 'crack' | 'crumble' | 'tap' | 'buy' | 'star' | 'deny' | 'call' | 'heart' | 'cool' | 'laugh' | 'scream' | 'clap' | 'flame'
+  | 'fart' | 'kiss' | 'cry' | 'honk' | 'boo' | 'cluck' | 'cash' | 'snore' | 'disco' | 'fuse' | 'freeze' | 'ufo' | 'punch' | 'wind' | 'splat' | 'meow' | 'thud' | 'knock' | 'charge' | 'reveal' | 'coin' | 'ping' | 'found' | 'up' | 'down';
+
 class Sound {
   private ctx: AudioContext | null = null;
   private sfx!: GainNode; private music!: GainNode; private echo!: DelayNode; private noise!: AudioBuffer;
@@ -52,7 +55,7 @@ class Sound {
     s.connect(f).connect(g).connect(this.sfx); s.start(t, Math.random() * 0.5); s.stop(t + dur + 0.02);
   }
 
-  play(n: 'stick' | 'launch' | 'air' | 'bounce' | 'gem' | 'orb' | 'crystal' | 'die' | 'win' | 'portal' | 'cannon' | 'fire' | 'ignite' | 'boom' | 'crack' | 'crumble' | 'tap' | 'buy' | 'star' | 'deny' | 'call' | 'heart' | 'cool' | 'laugh' | 'scream' | 'clap' | 'flame', v = 1) {
+  play(n: SoundName, v = 1) {
     if (!this.ctx || !this.snd) return;
     const p = 0.94 + Math.random() * 0.12, note = (i: number) => 523.25 * Math.pow(2, [0, 2, 4, 7, 9][i % 5] / 12 + Math.floor(i / 5));
     switch (n) {
@@ -88,6 +91,33 @@ class Sound {
       case 'scream': this.tone('sawtooth', 520 + v * 30, 1500 + v * 60, 0.34, 0.15); this.tone('sawtooth', 1500 + v * 60, 260, 0.5, 0.15, 0.32); this.tone('sine', 60, 34, 0.5, 0.6); break;
       case 'clap': for (let i = 0; i < 3; i++) this.hiss(1500 + v * 60, 900, 0.045, 0.5, 1.5, 'bandpass', i * 0.011); this.hiss(2400, 700, 0.12, 0.3, 1, 'bandpass', 0.03); break;
       case 'flame': this.hiss(180, 2200 + v * 120, 0.5, 0.6, 1); this.hiss(2600, 300, 0.7, 0.4, 1, 'lowpass', 0.3); this.tone('sine', 70, 150 + v * 8, 0.45, 0.45); break;
+      case 'fart': for (let i = 0; i < 9; i++) { const f = (92 - i * 3 + Math.random() * 26) * p * (1 + v * 0.04); this.tone('sawtooth', f, f * 0.8, 0.075, 0.2, i * 0.058); this.tone('square', f * 1.5, f, 0.06, 0.06, i * 0.058); } this.hiss(420, 130, 0.55, 0.22, 2); break;
+      case 'kiss': this.hiss(900, 3200, 0.13, 0.22, 6, 'bandpass'); this.tone('sine', 700, 1900 + v * 60, 0.12, 0.3, 0.07); this.hiss(4200, 1800, 0.05, 0.4, 2, 'bandpass', 0.17); break;
+      case 'cry': for (let i = 0; i < 4; i++) { const f = (640 - i * 42) * p; this.tone('sawtooth', f, f * 0.66, 0.26, 0.09, i * 0.27, this.sfx, 0.05); this.tone('triangle', f, f * 0.66, 0.26, 0.17, i * 0.27, this.sfx, 0.05); } this.hiss(500, 1300, 1.7, 0.2, 1); break;
+      case 'honk': this.tone('square', 330 * v, 300 * v, 0.11, 0.13); this.tone('sawtooth', 334 * v, 296 * v, 0.11, 0.13); this.tone('square', 262 * v, 220 * v, 0.2, 0.14, 0.14); break;
+      case 'boo': for (const [f, at] of [[392, 0], [370, 0.35], [415, 0.7]]) { this.tone('sine', f, f * 1.12, 0.45, 0.24, at, this.sfx, 0.12); this.tone('sine', f * 1.02, f * 1.09, 0.45, 0.14, at, this.sfx, 0.12); } this.hiss(300, 900, 1.2, 0.16, 3, 'bandpass'); break;
+      case 'cluck': for (let i = 0; i < 6; i++) { const f = (i === 5 ? 720 : 480) * p, at = i * 0.12 + (i === 5 ? 0.06 : 0); this.tone('sawtooth', f, f * (i === 5 ? 1.7 : 0.7), i === 5 ? 0.24 : 0.06, 0.13, at); this.tone('square', f * 1.5, f, 0.05, 0.05, at); } break;
+      case 'cash': this.hiss(5200, 3400, 0.05, 0.35, 3, 'bandpass'); this.tone('sine', 2093, 2093, 0.5, 0.2, 0.09); this.tone('sine', 2637, 2637, 0.6, 0.18, 0.15); for (let i = 0; i < 7; i++) this.tone('triangle', 1500 + Math.random() * 1500, 1400, 0.09, 0.09, 0.3 + i * 0.09); break;
+      case 'snore': for (const at of [0, 1.1]) { this.hiss(150, 620, 0.55, 0.6, 5, 'lowpass', at); this.tone('sawtooth', 62, 92, 0.5, 0.13, at, this.sfx, 0.12); this.tone('sine', 1150, 720, 0.38, 0.09, at + 0.62, this.sfx, 0.08); } break;
+      case 'disco': for (let i = 0; i < 8; i++) { const at = i * 0.24; this.tone('sine', 150, 42, 0.15, 0.7, at); this.hiss(8000, 6000, 0.05, 0.2, 1, 'highpass', at + 0.12); const f = [98, 98, 117, 131, 98, 98, 147, 131][i]; this.tone('sawtooth', f * 2, f * 2, 0.1, 0.11, at + 0.12); if (i % 2) this.hiss(1700, 900, 0.09, 0.3, 1, 'bandpass', at); } [0, 4, 7].forEach((k) => this.tone('square', note(k) / 2, note(k) / 2, 0.16, 0.05, 0.72)); break;
+      case 'fuse': this.hiss(5200, 7400, 1.15, 0.2, 2, 'bandpass'); for (let i = 0; i < 6; i++) this.tone('square', 900 + i * 130, 800, 0.03, 0.09, 0.45 + i * 0.12 - i * i * 0.004); break;
+      case 'freeze': for (let i = 0; i < 9; i++) this.tone('sine', 1900 + Math.random() * 2300, 1700 + Math.random() * 1500, 0.4, 0.07, i * 0.07); this.hiss(2600, 7000, 0.8, 0.24, 2, 'bandpass'); for (let i = 0; i < 6; i++) this.hiss(3200, 2200, 0.025, 0.3, 4, 'bandpass', 0.7 + i * 0.07); break;
+      case 'ufo': for (let i = 0; i < 9; i++) this.tone('sine', i % 2 ? 620 : 420, i % 2 ? 420 : 620, 0.26, 0.17, i * 0.25, this.sfx, 0.06); this.tone('triangle', 180, 1300, 1.6, 0.12, 0.6, this.sfx, 0.3); break;
+      case 'punch': this.hiss(1800, 160, 0.13, 0.9, 1); this.tone('sine', 210 * v, 44, 0.2, 0.9); this.tone('triangle', 900 * v, 300, 0.05, 0.25); break;
+      case 'wind': this.hiss(260, 1500, 1.2, 0.5, 5, 'bandpass'); this.hiss(1500, 240, 1.4, 0.5, 5, 'bandpass', 0.9); this.tone('sine', 190, 520, 1.1, 0.09, 0.1, this.sfx, 0.4); break;
+      case 'splat': this.hiss(1500 * v + 300, 170, 0.2, 0.7, 3); this.tone('sine', 260 * p, 70, 0.15, 0.4); this.hiss(700, 2300, 0.08, 0.2, 4, 'bandpass', 0.09); break;
+      case 'meow': this.tone('sawtooth', 520 * p, 940 * p, 0.2, 0.08, 0, this.sfx, 0.04); this.tone('triangle', 520 * p, 940 * p, 0.2, 0.2, 0, this.sfx, 0.04); this.tone('sawtooth', 940 * p, 430 * p, 0.46, 0.08, 0.18, this.sfx, 0.03); this.tone('triangle', 940 * p, 430 * p, 0.46, 0.2, 0.18, this.sfx, 0.03); break;
+      // Chests: a landing, knocks that climb a scale, the gathering of power and the reveal by rarity.
+      case 'thud': this.hiss(900, 60, 0.3, 0.8, 1); this.tone('sine', 120, 34, 0.32, 0.9); this.tone('triangle', 320, 180, 0.08, 0.2, 0.02); break;
+      case 'knock': this.hiss(1900, 300, 0.09, 0.6, 2); this.tone('sine', 170, 70, 0.14, 0.7); [0, 2, 4].forEach((k, i) => this.tone('triangle', note(v * 2 + k), note(v * 2 + k), 0.35, 0.15, 0.03 + i * 0.05)); break;
+      case 'charge': this.hiss(180, 6200, 0.95, 0.5, 2, 'bandpass'); this.tone('sawtooth', 90, 620 + v * 130, 0.95, 0.12, 0, this.sfx, 0.4); this.tone('sine', 180, 1300 + v * 260, 0.95, 0.2, 0, this.sfx, 0.4); break;
+      case 'reveal': { const line = [[0, 4, 7], [0, 2, 4, 7], [0, 2, 4, 5, 7, 9], [0, 2, 4, 5, 7, 9, 10, 12, 14]][v]; line.forEach((k, i) => { this.tone('triangle', note(k), note(k), 0.55, 0.24, i * 0.075); this.tone('sine', note(k) * 2, note(k) * 2, 0.4, 0.09, i * 0.075); }); if (v > 1) [0, 2, 4].forEach((k) => this.tone('sawtooth', note(k) / 2, note(k) / 2, 1.3, 0.07, line.length * 0.075, this.sfx, 0.05)); if (v > 2) { this.hiss(3000, 9000, 1.2, 0.22, 1, 'highpass', 0.5); this.tone('sine', 65, 65, 1.4, 0.4, line.length * 0.075); } break; }
+      case 'coin': this.tone('sine', note(5 + (v % 9)), note(5 + (v % 9)), 0.16, 0.14); break;
+      // Search for a rival: a quiet sonar, then a fanfare.
+      case 'ping': this.tone('sine', 940, 900, 0.7, 0.12); this.tone('sine', 940, 900, 0.5, 0.05, 0.22); break;
+      case 'found': this.hiss(300, 5200, 0.4, 0.4, 1, 'bandpass'); [0, 0.13, 0.26].forEach((at, i) => { const f = [294, 392, 587][i]; this.tone('sawtooth', f, f, i === 2 ? 0.8 : 0.13, 0.16, at); this.tone('square', f / 2, f / 2, i === 2 ? 0.8 : 0.13, 0.09, at); }); this.tone('sine', 110, 36, 0.5, 0.9, 0.26); break;
+      case 'up': [0, 2, 4, 5, 7].forEach((k, i) => this.tone('triangle', note(k + 2), note(k + 2), 0.3, 0.2, i * 0.06)); break;
+      case 'down': [4, 2, 0].forEach((k, i) => this.tone('triangle', note(k) / 2, note(k) / 2.1, 0.26, 0.2, i * 0.11)); break;
       case 'deny': this.tone('square', 170, 120, 0.13, 0.12); break;
     }
   }

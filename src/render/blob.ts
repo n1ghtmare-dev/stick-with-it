@@ -1,37 +1,12 @@
 /** The hero: a ring of springs wrapped around the physics point, with a very expressive face. */
 import { TAU, angDiff, clamp, damp, lerp } from '../core/math.ts';
+import { HATS } from '../game/goods.ts';
+import type { Skin } from '../game/goods.ts';
 import { R } from '../game/sim.ts';
 import { mixHex, rgba, shade } from './gl.ts';
 import type { GL } from './gl.ts';
 
-export type Fx = 'none' | 'rainbow' | 'lava' | 'galaxy' | 'gold' | 'ghost';
-export interface Skin { id: string; ru: string; en: string; price: number; a: number; b: number; fx: Fx }
-export const SKINS: Skin[] = [
-  { id: 'drop', ru: 'Капля', en: 'Droplet', price: 0, a: 0x35dcff, b: 0x1178ff, fx: 'none' },
-  { id: 'lime', ru: 'Лайм', en: 'Lime', price: 60, a: 0xc6f24e, b: 0x3fae3a, fx: 'none' },
-  { id: 'peach', ru: 'Персик', en: 'Peach', price: 60, a: 0xffc38a, b: 0xff6a6a, fx: 'none' },
-  { id: 'grape', ru: 'Виноград', en: 'Grape', price: 120, a: 0xc79bff, b: 0x6a3be0, fx: 'none' },
-  { id: 'bubble', ru: 'Жвачка', en: 'Bubblegum', price: 120, a: 0xffa6d8, b: 0xff4a9d, fx: 'none' },
-  { id: 'milk', ru: 'Молоко', en: 'Milk', price: 200, a: 0xffffff, b: 0xb9cbe6, fx: 'none' },
-  { id: 'ink', ru: 'Клякса', en: 'Ink', price: 200, a: 0x5a5f8a, b: 0x191a33, fx: 'none' },
-  { id: 'lava', ru: 'Лава', en: 'Lava', price: 400, a: 0xffd23c, b: 0xf0331a, fx: 'lava' },
-  { id: 'ghost', ru: 'Призрак', en: 'Ghost', price: 500, a: 0xd8fff6, b: 0x5fd6c0, fx: 'ghost' },
-  { id: 'galaxy', ru: 'Галактика', en: 'Galaxy', price: 800, a: 0xa06bff, b: 0x1a1450, fx: 'galaxy' },
-  { id: 'rainbow', ru: 'Радуга', en: 'Rainbow', price: 1200, a: 0xff5d7a, b: 0x5d7aff, fx: 'rainbow' },
-  { id: 'gold', ru: 'Золото', en: 'Pure Gold', price: 2000, a: 0xffec8a, b: 0xe09a12, fx: 'gold' },
-];
-export interface Hat { id: string; ru: string; en: string; price: number; w: number; dy: number }
-export const HATS: Hat[] = [
-  { id: '', ru: 'Без шапки', en: 'No hat', price: 0, w: 0, dy: 0 },
-  { id: 'sprout', ru: 'Росток', en: 'Sprout', price: 80, w: 34, dy: 9 },
-  { id: 'party', ru: 'Колпак', en: 'Party hat', price: 150, w: 30, dy: 13 },
-  { id: 'horns', ru: 'Рожки', en: 'Horns', price: 250, w: 50, dy: 0 },
-  { id: 'top', ru: 'Цилиндр', en: 'Top hat', price: 400, w: 44, dy: 13 },
-  { id: 'halo', ru: 'Нимб', en: 'Halo', price: 700, w: 44, dy: 16 },
-  { id: 'crown', ru: 'Корона', en: 'Crown', price: 1500, w: 42, dy: 9 },
-];
-
-const hsv = (h: number) => {
+export const hsv = (h: number) => {
   const f = (n: number) => { const k = (n + h * 6) % 6; return Math.round(255 * (1 - 0.72 * Math.max(0, Math.min(k, 4 - k, 1)))); };
   return (f(5) << 16) | (f(3) << 8) | f(1);
 };
@@ -106,6 +81,40 @@ export class Blob {
     this.smile = damp(this.smile, mood === 'scared' ? -0.4 : mood === 'aim' ? 0.2 : 1, 10, dt);
   }
 
+  /** What lives inside the special skins. */
+  private pattern(gl: GL, skin: Skin, s: number, shell: (k: number, ox: number, oy: number, top: number, bot: number, alpha: number) => void) {
+    const { x, y, t } = this;
+    // A point inside the jelly: angle and share of the radius there, so it follows every squash.
+    const at = (a: number, d: number): [number, number] => { const r = this.r[Math.round(((a / TAU) % 1 + 1) * N) % N] * d * s; return [x + Math.cos(a) * r, y + Math.sin(a) * r]; };
+    switch (skin.fx) {
+      case 'melon':
+        shell(0.86, 0, 0, 0xeaffd0, 0xd7f7b0, 1); shell(0.78, 0, 0, 0xff7a86, 0xf0304f, 1);
+        for (let i = 0; i < 9; i++) { const [px, py] = at(i * 0.7 + 0.3, i % 2 ? 0.62 : 0.46); gl.sprite('dot', px, py, 3.4 * s, 5.6 * s, i * 0.7, rgba(0x2a1420)); }
+        break;
+      case 'toxic':
+        for (let i = 0; i < 8; i++) { const q = (t * (0.35 + (i % 3) * 0.12) + i * 0.37) % 1, d = (5 + (i % 3) * 3) * Math.sin(q * Math.PI) * s; gl.sprite('dot', x + Math.sin(i * 2.1 + t) * 15 * s, y + (18 - q * 38) * s, d, d, 0, rgba(0xf4ffb0, 0.75)); }
+        break;
+      case 'frost':
+        for (let i = 0; i < 7; i++) { const [px, py] = at(i * 0.9 + t * 0.15, 0.72); gl.sprite('flake', px, py, 13 * s, 13 * s, t * 0.6 + i, rgba(0xffffff, 0.6 + 0.4 * Math.sin(t * 3 + i * 1.7))); }
+        break;
+      case 'storm': {
+        for (let i = 0; i < 3; i++) gl.sprite('dot', x + (i - 1) * 15 * s, y - 13 * s + Math.sin(t * 2 + i) * 1.5, 24 * s, 15 * s, 0, rgba(0xdfe6ff, 0.35));
+        const f = (t * 0.9) % 1;
+        if (f < 0.22) { const h = Math.floor(t * 0.9) % 3 - 1, a = 1 - f / 0.22, X = x + h * 13 * s; let py = y - 12 * s, px = X; for (let i = 1; i <= 4; i++) { const nx = X + (i % 2 ? 6 : -5) * s, ny = y + (-12 + i * 9) * s; gl.line(px, py, nx, ny, 3.4 * s, rgba(0xfff2a0, a)); px = nx; py = ny; } gl.sprite('glow', X, y, 80 * s, 80 * s, 0, rgba(0xfff2a0, a * 0.7, true)); }
+        break;
+      }
+      case 'void':
+        for (let i = 0; i < 12; i++) { const q = 1 - ((t * 0.4 + i / 12) % 1), [px, py] = at(i * 2.4 + t * 1.6 + (1 - q) * 5, q * 0.85); gl.sprite('glow', px, py, 7 * s * q + 2, 7 * s * q + 2, 0, rgba(i % 2 ? 0xd9b3ff : 0x7df0ff, 0.9, true)); }
+        break;
+      case 'pearl':
+        for (let i = 0; i < 5; i++) { const q = Math.max(0, Math.sin(t * 1.7 + i * 1.9)), [px, py] = at(i * 1.3 + 0.4, 0.6); gl.sprite('glow', px, py, 26 * s * q, 26 * s * q, 0, rgba([0xffd0ec, 0xc4fff2, 0xd6d0ff][i % 3], 0.8, true)); }
+        break;
+      case 'tide':
+        for (let k = 0; k < 2; k++) for (let i = 0; i < 9; i++) { const u = i / 8 * 2 - 1, w = Math.sqrt(1 - u * u * 0.9) * 0.5 + 0.5; gl.sprite('dot', x + u * 21 * s, y + (2 + k * 9 + Math.sin(u * 5 + t * (4 - k)) * 3.4) * s, 9 * s * w, 5.5 * s * w, 0, rgba(k ? 0x8ff0ff : 0xffffff, k ? 0.45 : 0.75)); }
+        break;
+    }
+  }
+
   draw(gl: GL, skin: Skin, hat: string, charge: boolean) {
     const s = this.size;
     if (s <= 0.01) return;
@@ -118,6 +127,8 @@ export class Blob {
       px.push(x + Math.cos(a) * rr); py.push(y + Math.sin(a) * rr);
     }
     if (charge) gl.sprite('glow', x, y, 130 * s, 130 * s, 0, rgba(0x54f0ff, 0.45 + 0.15 * Math.sin(this.t * 12), true));
+    if (skin.fx === 'neon' || skin.fx === 'aurora' || skin.fx === 'tide') gl.sprite('glow', x, y, 150 * s, 150 * s, 0, rgba(A, 0.4 + 0.12 * Math.sin(this.t * 3), true));
+    if (skin.fx === 'void') { gl.sprite('glow', x, y, 150 * s, 150 * s, 0, rgba(0x9a4bff, 0.5, true)); gl.sprite('swirl', x, y, 104 * s, 104 * s, this.t * 2.4, rgba(0xc79bff, 0.8, true)); }
     if (skin.fx === 'lava' || skin.fx === 'gold') gl.sprite('glow', x, y, 120 * s, 120 * s, 0, rgba(A, 0.35, true));
     // Three nested shells: rim, body gradient, inner light.
     const shell = (k: number, ox: number, oy: number, top: number, bot: number, alpha: number) => {
@@ -136,6 +147,7 @@ export class Blob {
         const a = i * 2.4 + this.t * 0.4, d = (5 + ((i * 7) % 15)) * s;
         gl.sprite('glow', x + Math.cos(a) * d, y + Math.sin(a) * d * 0.9, 9 * s, 9 * s, 0, rgba(i % 2 ? 0xffd9ff : 0x9fe8ff, 0.55 + 0.45 * Math.sin(this.t * 4 + i), true));
       }
+    this.pattern(gl, skin, s, shell);
     // Glossy highlight.
     gl.sprite('dot', x - 9.5 * s, y - 14 * s, 15 * s, 7.5 * s, -0.5, rgba(0xffffff, 0.75 * al));
     gl.sprite('dot', x - 17.5 * s, y - 6.5 * s, 4.5 * s, 5.5 * s, -0.3, rgba(0xffffff, 0.6 * al));
@@ -163,7 +175,9 @@ export class Blob {
     if (mo > 3 * s) gl.sprite('dot', mx, my + mo * 0.74, mw * 1.1, mo * 0.46, 0, tongue);
 
     if (hat) {
-      const h = HATS.find((q) => q.id === hat)!, [w0, h0] = gl.atlas.size['hat_' + hat], w = h.w * s, hh = (w * h0) / w0;
+      const h = HATS.find((q) => q.id === hat)!;
+      if (!gl.atlas.size['hat_' + hat]) return;
+      const [w0, h0] = gl.atlas.size['hat_' + hat], w = h.w * s, hh = (w * h0) / w0;
       const k = Math.round((this.up / TAU) * N + N * 2) % N, d = (this.r[k] + h.dy - 4) * s;
       gl.sprite('hat_' + hat, x + Math.cos(this.up) * d, y + Math.sin(this.up) * d + (hat === 'halo' ? Math.sin(this.t * 3) * 2 : 0), w, hh, this.up + Math.PI / 2 + this.lookX * 0.12);
     }

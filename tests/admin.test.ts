@@ -10,7 +10,7 @@ import { daily, finished, funnel, retention, sources } from '../src/admin/stats.
 import type { AdminData, AdminUser } from '../src/admin/types.ts';
 import { PROTOCOL } from '../src/net/protocol.ts';
 
-const user = (o: Partial<AdminUser>): AdminUser => ({ id: '1', name: 'A', un: '', lang: 'ru', src: '', plat: '', at: 0, seen: 0, on: false, days: [], opens: 0, time: 0, lv: 0, stars: 0, drops: 0, jumps: 0, pops: 0, best: 0, wins: 0, losses: 0, friends: [], ...o });
+const user = (o: Partial<AdminUser>): AdminUser => ({ id: '1', name: 'A', un: '', lang: 'ru', src: '', plat: '', at: 0, seen: 0, on: false, days: [], opens: 0, time: 0, lv: 0, stars: 0, drops: 0, jumps: 0, pops: 0, best: 0, wins: 0, losses: 0, rank: '', cups: 0, refs: 0, friends: [], ...o });
 const fresh = () => { const s = new Store(join(tmpdir(), `admin-${process.pid}-${Math.random()}.json`)); s.flush = () => {}; return s; };
 
 test('days split into new and returning players', () => {
@@ -48,7 +48,7 @@ test('time counts while the app is on screen', () => {
   Date.now = () => now;
   try {
     const rooms = new Rooms({ store: s, token: '', challenge: async () => true }), c = rooms.accept({ send: () => {}, close: () => {} });
-    c.message({ t: 'hi', v: PROTOCOL, init: '', guest: 'abcdef123456', skin: '', hat: '', lang: 'ru' });
+    c.message({ t: 'hi', v: PROTOCOL, init: '', guest: 'abcdef123456', skin: '', hat: '', trail: '', lang: 'ru' });
     s.touch('gabcdef123456', 'G', 'ru');
     now += 40000; c.message({ t: 'away', on: true });
     now += 50000; c.message({ t: 'away', on: false });
@@ -61,7 +61,7 @@ test('forgetting erases a player everywhere and ends the session', () => {
   const s = fresh(), rooms = new Rooms({ store: s, token: '', challenge: async () => true });
   let closed = 0;
   const c = rooms.accept({ send: () => {}, close: () => { closed++; } });
-  c.message({ t: 'hi', v: PROTOCOL, init: '', guest: 'abcdef123456', skin: '', hat: '', lang: 'ru' });
+  c.message({ t: 'hi', v: PROTOCOL, init: '', guest: 'abcdef123456', skin: '', hat: '', trail: '', lang: 'ru' });
   const id = 'gabcdef123456';
   s.touch(id, 'G', 'ru'); s.touch('2', 'B', 'ru'); s.befriend(id, '2'); s.score(id, 50, 20800, 1); s.score('2', 40, 20800, 1);
   rooms.kick(id); s.forget(id); c.close();

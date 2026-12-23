@@ -1,7 +1,11 @@
 /** Player progress: localStorage first, mirrored to Telegram CloudStorage and merged between devices. */
 import { cloudLoad, cloudSave } from '../platform/telegram.ts';
-import { LEVELS } from './levels.ts';
+import { BOXES, RANK_GIFTS, REF, WEEK, keyOf, roll } from './goods.ts';
+import type { Loot, Shelf } from './goods.ts';
+import { LEVELS, PER_WORLD } from './levels.ts';
 import { PARS } from './pars.ts';
+import { TIERS, rankOf } from '../net/rank.ts';
+import type { Refs } from '../net/protocol.ts';
 
 export interface Save {
   v: 1; ts: number;
@@ -13,12 +17,21 @@ export interface Save {
   free: { x: number; y: number; cr: string[] };
   ach: string[]; gift: [day: number, streak: number];
   stat: { launch: number; deaths: number; gems: number; duel?: number };
+  /** Worn trail and the reaction that is always at hand. */
+  trail: string; emo: string;
+  /** Unopened chests by kind, chests without a thing in a row, one-time presents already received. */
+  box: [number, number, number]; dry: number; got: string[];
+  /** Shop window of the day: [day, owned things when the day began]. */
+  deal: [day: number, own: string[]];
+  /** Cups of random duels as the server last told, and the highest step already celebrated. */
+  cups: number; peak: number;
 }
 const KEY = 'stick-with-it';
 const fresh = (): Save => ({
   v: 1, ts: 0, lv: [], drops: 0, own: ['drop', ''], skin: 'drop', hat: '',
   set: { snd: true, mus: true, vib: true, inv: false, lang: '' }, climb: 0, daily: [0, 0],
   free: { x: 0, y: 0, cr: [] }, ach: [], gift: [0, 0], stat: { launch: 0, deaths: 0, gems: 0 },
+  trail: '', emo: '', box: [0, 0, 0], dry: 0, got: [], deal: [0, []], cups: 0, peak: 0,
 });
 
 function parse(s: string | null): Save | null {
@@ -36,7 +49,7 @@ export function merge(a: Save, b: Save): Save {
   }
   const uni = (x: string[], y: string[]) => [...new Set([...x, ...y])];
   return {
-    ...n, lv, own: uni(n.own, o.own), ach: uni(n.ach, o.ach), climb: Math.max(n.climb, o.climb),
+    ...n, lv, own: uni(n.own, o.own), ach: uni(n.ach, o.ach), got: uni(n.got, o.got), peak: Math.max(n.peak, o.peak), climb: Math.max(n.climb, o.climb),
     daily: n.daily[0] === o.daily[0] ? [n.daily[0], Math.max(n.daily[1], o.daily[1])] : n.daily[0] > o.daily[0] ? n.daily : o.daily,
     gift: n.gift[0] >= o.gift[0] ? n.gift : o.gift, free: { ...n.free, cr: uni(n.free.cr, o.free.cr) },
     stat: { launch: Math.max(n.stat.launch, o.stat.launch), deaths: Math.max(n.stat.deaths, o.stat.deaths), gems: Math.max(n.stat.gems, o.stat.gems), duel: Math.max(n.stat.duel ?? 0, o.stat.duel ?? 0) },
@@ -116,4 +129,79 @@ export function checkAchievements(): Ach[] {
   for (const a of got) { save.ach.push(a.id); save.drops += a.prize; }
   if (got.length) persist();
   return got;
+}
+
+/* ───────────── chests and presents ───────────── */
+
+export const owns = (shelf: Shelf, id: string, price = 1) => price === 0 && !id ? true : save.own.includes(keyOf(shelf, id)) || (shelf === 'skin' && id === 'drop');
+export const boxes = () => save.box[0] + save.box[1] + save.box[2];
+/** Opens one chest from the pocket. The result is saved at once: closing the game in the middle loses nothing. */
+export function openBox(kind: number): Loot | null {
+  if (save.box[kind] < 1) return null;
+  save.box[kind]--;
+  const loot = roll(kind, save.own, save.dry);
+  save.drops += loot.drops;
+  if (loot.item) save.own.push(keyOf(loot.item.shelf, loot.item.id));
+  save.dry = loot.item ? 0 : save.dry + 1;
+  persist();
+  return loot;
+}
+export function buyBox(kind: number): boolean {
+  if (save.drops < BOXES[kind].price) return false;
+  save.drops -= BOXES[kind].price; save.box[kind]++;
+  persist();
+  return true;
+}
+
+export interface Present { ru: string; en: string; drops: number; box: number; /** Things, as shelf:id. */ key?: string }
+/** Gives a one-time present; null when it has been given before. */
+function once(id: string, p: Present): Present | null {
+  if (save.got.includes(id)) return null;
+  save.got.push(id);
+  save.drops += p.drops;
+  if (p.box >= 0) save.box[p.box]++;
+  if (p.key && !save.own.includes(p.key)) save.own.push(p.key);
+  return p;
+}
+/** Chests for progress: a finished world, every 15 stars, every third duel won. */
+export function progressGifts(): Present[] {
+  const out: (Present | null)[] = [], stars = totalStars(), duels = Math.floor((save.stat.duel ?? 0) / 3);
+  for (let w = 0; w * PER_WORLD < LEVELS.length; w++) if (Array.from({ length: PER_WORLD }, (_, i) => save.lv[w * PER_WORLD + i]?.[0]).every(Boolean)) out.push(once(`w${w}`, { ru: 'Мир пройден', en: 'World finished', drops: 0, box: 1 }));
+  for (let s = 15; s <= stars; s += 15) out.push(once(`s${s}`, { ru: `${s} звёзд`, en: `${s} stars`, drops: 0, box: s % 45 ? 0 : 2 }));
+  for (let d = 1; d <= duels; d++) out.push(once(`d${d}`, { ru: `${d * 3} побед в дуэлях`, en: `${d * 3} duels won`, drops: 0, box: 0 }));
+  const got = out.filter((p) => p !== null);
+  if (got.length) persist();
+  return got;
+}
+/** Presents for friends brought into the game and for coming by a friend's link. */
+export function refGifts(r: Refs): Present[] {
+  const out: (Present | null)[] = [];
+  if (r.by) out.push(once('in', { ru: `Подарок от друга: ${r.by}`, en: `A present from ${r.by}`, drops: REF.welcome, box: REF.box }));
+  for (const f of r.list) if (f.ok) out.push(once('r:' + f.k, { ru: `${f.name} в игре!`, en: `${f.name} is in!`, drops: REF.drops, box: REF.box }));
+  const n = refCount();
+  for (const s of REF.steps) if (n >= s.n) out.push(once(`rs${s.n}`, { ru: `Друзей в игре: ${s.n}`, en: `${s.n} friends in the game`, drops: 0, box: -1, key: s.key }));
+  const got = out.filter((p) => p !== null);
+  if (got.length) persist();
+  return got;
+}
+export const refCount = () => save.got.filter((g) => g.startsWith('r:')).length;
+/** Presents for every tier reached so far. */
+export function rankGifts(peak: number): Present[] {
+  const out: (Present | null)[] = [];
+  for (let t = 1; t <= rankOf(peak).tier; t++) out.push(once(`k${t}`, { ru: `Новый ранг: ${TIERS[t].ru}`, en: `New rank: ${TIERS[t].en}`, drops: 0, ...RANK_GIFTS[t] }));
+  const got = out.filter((p) => p !== null);
+  save.peak = Math.max(save.peak, peak);
+  if (got.length) persist();
+  return got;
+}
+
+/** Day of the streak that is waiting or has just been taken, 1..7. */
+export const streakDay = () => { const d = today(); return save.gift[0] === d ? save.gift[1] : save.gift[0] === d - 1 ? (save.gift[1] % 7) + 1 : 1; };
+export const giftReady = () => save.gift[0] !== today();
+/** Puts the chest of the day into the pocket and returns its kind. */
+export function takeGift(): number {
+  const n = streakDay(), kind = WEEK[n - 1];
+  save.gift = [today(), n]; save.box[kind]++;
+  persist();
+  return kind;
 }

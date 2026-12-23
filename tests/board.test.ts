@@ -43,11 +43,11 @@ test('impossible, reused, foreign and out-of-date results are refused', () => {
   assert.equal(b.submit('1', run, 60, T + 60000), false);
 });
 
-test('friends view and duel wins', () => {
+test('friends view and cups of random duels', () => {
   const { b, play, store } = setup();
   play(1, 100); play(2, 200); play(3, 300);
   store.befriend('1', '2');
   assert.deepEqual(b.view('day', DAY, '1', true).top.map((r) => r.name), ['Боря', 'Аня']);
-  store.result('1', '2'); store.result('1', '3'); store.result('g1', '2');
-  assert.deepEqual(b.view('duel', DAY, '1', false).top.map((r) => [r.name, r.v, r.me]), [['Аня', 2, true]]);
+  store.rate('1', '2'); store.rate('1', '3'); store.rate('g1', '2');
+  assert.deepEqual(b.view('rank', DAY, '1', false).top.map((r) => [r.name, r.v, r.me]), [['Аня', store.data.users['1'].cups, true]]);
 });

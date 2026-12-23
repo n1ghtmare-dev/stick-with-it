@@ -35,7 +35,7 @@ export class Board {
     const { users, days } = this.store.data, mine = users[user]?.friends ?? {}, today = days[day] ?? {};
     const value = (id: string): [number, number] => {
       const u = users[id];
-      return kind === 'day' ? today[id] ?? [0, 0] : kind === 'climb' ? u.best ?? [0, 0] : [u.wins ?? 0, 0];
+      return kind === 'day' ? today[id] ?? [0, 0] : kind === 'climb' ? u.best ?? [0, 0] : [u.cups ?? 0, 0];
     };
     const ids = kind === 'day' ? Object.keys(today).filter((id) => users[id]) : Object.keys(users);
     // Equal results: whoever got there first stays ahead.
