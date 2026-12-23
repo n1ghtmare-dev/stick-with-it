@@ -1,10 +1,12 @@
 /** Messages shared by the game client and the duel server. */
 export interface Player { /** Empty for a random rival: Telegram ids are shown to friends only. */ id: string; name: string; skin: string; hat: string; trail?: string; cups?: number; /** Signed in with Telegram, so may become a friend. */ tg?: boolean }
-export interface Friend { id: string; name: string; w: number; l: number; on: boolean; cups?: number }
+/** What a blob wears. */
+export type Look = [skin: string, hat: string, trail: string];
+export interface Friend { /** Opaque key of the profile. */ k?: string; look?: Look; id: string; name: string; w: number; l: number; on: boolean; cups?: number }
 /** Someone wants to be friends; `k` is an opaque key for the answer. */
-export interface Ask { k: string; name: string; cups: number }
+export interface Ask { look?: Look; k: string; name: string; cups: number }
 /** Invitations into the game: own link code, who invited the player, whom the player has invited. */
-export interface Refs { code: string; by: string; list: { k: string; name: string; ok: boolean }[] }
+export interface Refs { code: string; by: string; byLook?: Look; list: { k: string; name: string; ok: boolean; look?: Look }[] }
 
 /** Tick, kind (0 launch, 1 ink), direction, power. */
 export type PackedInput = [tick: number, kind: number, dx: number, dy: number, p: number];
@@ -26,7 +28,7 @@ export type ClientMsg = Relay
   /** Look for a random rival, or stop looking. */
   | { t: 'seek'; on: boolean }
   /** Offer friendship to the last rival; answer someone's offer; let the bot call when somebody looks for a fight. */
-  | { t: 'pal' } | { t: 'answer'; k: string; yes: boolean } | { t: 'bell'; on: boolean }
+  | { t: 'pal'; /** Profile key; the last rival when absent. */ k?: string } | { t: 'answer'; k: string; yes: boolean } | { t: 'bell'; on: boolean }
   | { t: 'decline'; code: string; late: boolean }
   | { t: 'invite'; id: string } | { t: 'unfriend'; id: string }
   | { t: 'again' } | { t: 'dead'; m: number; round: number; k: number };
@@ -41,7 +43,7 @@ export type ServerMsg = Relay
   /** sent: the offer is on its way, both: friends now, wants: the rival offers friendship. */
   | { t: 'pal'; s: 'sent' | 'both' | 'wants'; name: string }
   | { t: 'go'; seed: number; round: number; ms: number; score: [number, number] }
-  | { t: 'end'; winner: number; score: [number, number]; m: [number, number]; over: boolean; /** Random duels: cups after the match and the change, by seat. */ cups?: [number, number]; diff?: [number, number] }
+  | { t: 'end'; winner: number; score: [number, number]; m: [number, number]; over: boolean; /** The rival has walked out, or their connection never came back. */ quit?: 'left' | 'lost'; /** Random duels: cups after the match and the change, by seat. */ cups?: [number, number]; diff?: [number, number] }
   | { t: 'again' } | { t: 'left' }
   /** ok: the bot delivered it, live: the friend is in the game right now, busy: in the middle of a fight. */
   | { t: 'invited'; ok: boolean; live: boolean; busy: boolean }
@@ -50,16 +52,31 @@ export type ServerMsg = Relay
 
 /** Leaderboards: daily route, best climb, cups of random duels. Telegram ids never leave the server. */
 export type BoardKind = 'day' | 'climb' | 'rank';
-export interface BoardRow { n: number; name: string; v: number; me: boolean; fr: boolean }
+export interface BoardRow { /** Opaque key of the profile. */ k?: string; look?: Look; n: number; name: string; v: number; me: boolean; fr: boolean }
 export interface BoardView { top: BoardRow[]; me: BoardRow | null; total: number }
+
+/** A player's page, open to everyone who meets the name in the game. */
+export interface Profile {
+  k: string; name: string; look: Look; me: boolean; fr: boolean;
+  /** Shown to friends only: in the game right now, own wins and losses against this friend, the id to challenge. */
+  on?: boolean; vs?: [number, number]; id?: string;
+  /** The viewer has already offered friendship. */
+  sent?: boolean;
+  cups: number; peak: number; /** Place among all ranked players, 0 without cups. */ place: number;
+  climb: number; lv: number; stars: number; wins: number;
+}
 
 export const COUNTDOWN = 3400;
 /** The first round against a stranger starts with an introduction. */
 export const MEETING = 5800;
 /** Rounds needed to win a match. */
 export const WINS = 2;
+/** World units in a metre. */
+export const METRE = 30;
 /** Goo level by round time in seconds: identical on both phones without any traffic. */
 export function duelGoo(t: number) {
   const s = Math.max(0, t), k = Math.min(s, 80);
   return 620 - (75 * k + 1.7 * k * k + (s - k) * 347);
 }
+/** Whether goo has covered everything a blob ever reached: such a blob is dead, even if its phone is silent. */
+export const drowned = (metres: number, t: number) => duelGoo(t) < -20 - (metres + 1) * METRE;

@@ -40,7 +40,7 @@ export class Board {
     const ids = kind === 'day' ? Object.keys(today).filter((id) => users[id]) : Object.keys(users);
     // Equal results: whoever got there first stays ahead.
     const all = ids.filter((id) => !friends || id === user || mine[id]).map((id) => ({ id, v: value(id) })).filter((q) => q.v[0] > 0).sort((a, b) => b.v[0] - a.v[0] || a.v[1] - b.v[1]);
-    const row = (q: { id: string; v: [number, number] }, i: number): BoardRow => ({ n: i + 1, name: users[q.id].name, v: q.v[0], me: q.id === user, fr: !!mine[q.id] });
+    const row = (q: { id: string; v: [number, number] }, i: number): BoardRow => ({ k: this.store.keyOf(q.id), look: this.store.lookOf(q.id), n: i + 1, name: users[q.id].name, v: q.v[0], me: q.id === user, fr: !!mine[q.id] });
     const at = all.findIndex((q) => q.id === user);
     return { top: all.slice(0, TOP).map(row), me: at < 0 ? null : row(all[at], at), total: all.length };
   }

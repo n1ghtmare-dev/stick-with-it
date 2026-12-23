@@ -158,3 +158,72 @@ test('ranks grow step by step and cups never fall below zero', () => {
   assert.ok(cupsFor(100, 400, true) > cupsFor(100, 100, true) && cupsFor(400, 100, false) < cupsFor(400, 700, false));
   for (const c of [0, 3, 50, 500]) assert.ok(c + cupsFor(c, 0, false) >= 0);
 });
+
+test('the one who stays learns why the fight has ended', async () => {
+  const { client } = setup(), a = client(1, 'A'), b = client(2, 'B');
+  a.say({ t: 'seek', on: true }); b.say({ t: 'seek', on: true });
+  b.say({ t: 'leave' });
+  assert.deepEqual([a.last('end')!.quit, a.last('end')!.over, a.last('end')!.winner === a.last('room')!.you, a.last('left')?.t], ['left', true, true, 'left']);
+  const c = client(3, 'C'), d = client(4, 'D');
+  c.say({ t: 'seek', on: true }); d.say({ t: 'seek', on: true });
+  d.close();
+  await wait(60);
+  assert.equal(c.last('end')!.quit, 'lost');
+  const e = client(5, 'E'), f = client(6, 'F');
+  e.say({ t: 'seek', on: true }); f.say({ t: 'seek', on: true });
+  await lose(f);
+  assert.equal(e.last('end')!.quit, undefined, 'an honest win is not an escape');
+});
+
+test('a phone that went silent low above the goo does not win the round', async () => {
+  const { client } = setup(), a = client(1, 'A'), b = client(2, 'B');
+  a.say({ t: 'seek', on: true }); b.say({ t: 'seek', on: true });
+  const n = (m: number) => ({ t: 'n' as const, r: 1, k: 10, a: 0, f: 0, q: [], s: [], l: 0, m });
+  a.say(n(40)); b.say(n(2));
+  await wait(1600);
+  // 14 s into the round: the goo is far above 2 m.
+  a.say({ t: 'dead', m: 40, round: 1, k: 14 * 120 });
+  await wait(420);
+  assert.equal(a.last('end')!.winner, a.last('room')!.you);
+  await wait(20);
+  // Same height, but only one phone is there to tell about it.
+  a.say({ ...n(3), r: 2 }); b.say({ ...n(3), r: 2 });
+  await wait(1600);
+  a.say({ t: 'dead', m: 3, round: 2, k: 100 });
+  await wait(420);
+  assert.deepEqual([a.last('end')!.winner, a.last('end')!.over], [a.last('room')!.you, true]);
+});
+
+test('a profile shows the look and the records, and keeps private things for friends', () => {
+  const { client, store } = setup(), a = client(1, 'Аня');
+  client(2, 'Боря');
+  a.say({ t: 'look', skin: 'gold', hat: 'crown', trail: 'fire' });
+  store.report('1', { pr: [0b1011, 7, 0, 0, 0] });
+  Object.assign(store.data.users['1'], { cups: 120, peak: 260, best: [77, 1], wins: 4 });
+  const k = store.keyOf('1'), p = store.profile('1', '2', true);
+  assert.equal(store.byKey(k), '1');
+  assert.ok(!k.includes('1'.repeat(16)) && /^[a-f0-9]{16}$/.test(k));
+  assert.deepEqual([p.name, p.look, p.lv, p.stars, p.climb, p.wins, p.cups, p.peak, p.place], ['Аня', ['gold', 'crown', 'fire'], 3, 7, 77, 4, 120, 260, 1]);
+  assert.deepEqual([p.fr, p.on, p.vs, p.id], [false, undefined, undefined, undefined]);
+  store.befriend('1', '2');
+  const q = store.profile('1', '2', true);
+  assert.deepEqual([q.fr, q.on, q.vs, q.id], [true, true, [0, 0], '1']);
+  assert.ok(store.profile('1', '1', true).me);
+  store.forget('1');
+  assert.equal(store.byKey(k), '');
+});
+
+test('friendship can be offered from a profile, without messages from the bot', () => {
+  const { client, store, notes } = setup(), a = client(1, 'Аня'), b = client(2, 'Боря');
+  b.close();
+  a.say({ t: 'pal', k: store.keyOf('2') });
+  assert.equal(a.last('pal')!.s, 'sent');
+  assert.deepEqual(notes, []);
+  assert.ok(store.profile('2', '1', false).sent);
+  const b2 = client(2, 'Боря'), [ask] = b2.last('me')!.asks;
+  assert.equal(ask.name, 'Аня');
+  b2.say({ t: 'pal', k: ask.k });
+  assert.ok(store.data.users['1'].friends['2'] && store.data.users['2'].friends['1']);
+  a.say({ t: 'pal', k: store.keyOf('1') });
+  assert.equal(store.asks('1').length, 0, 'nobody befriends oneself');
+});

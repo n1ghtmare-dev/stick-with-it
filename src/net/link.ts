@@ -72,6 +72,8 @@ export class Link {
       .catch(() => { pause = 400; if (sid === this.sid) this.queue.unshift(...batch.filter((m) => m.t !== 'n')); })
       .finally(() => setTimeout(() => { if (sid !== this.sid) return; this.flying--; if (!loose) this.strict = false; this.kick(); }, pause));
   }
+  /** The page is going away for good: tells the server at once, the rival should not wait for a silent phone. */
+  bail() { if (this.es && this.sid) void fetch(`${BASE}/send?sid=${this.sid}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '[{"t":"leave"}]', keepalive: true }).catch(() => {}); }
   close() {
     clearTimeout(this.timer);
     this.es?.close();

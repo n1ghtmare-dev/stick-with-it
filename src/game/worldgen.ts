@@ -1,4 +1,5 @@
 /** Procedural content: the shared open world and the endless climb. Same seed → same world for everyone. */
+import { METRE } from '../net/protocol.ts';
 import { TAU, clamp, hash2, noise2, rng } from '../core/math.ts';
 import type { Rng } from '../core/math.ts';
 import { Builder, ICE, SPIKE } from './builder.ts';
@@ -63,7 +64,7 @@ export function freeChunk(cx: number, cy: number, taken: Set<string>): Builder {
 }
 
 /** 30 world units are one metre of climb. */
-export const METRE = 30;
+export { METRE };
 export const CLIMB_CHUNK = 1500;
 export const climbBiome = (chunk: number) => Math.floor(chunk / 2.5) % 5;
 

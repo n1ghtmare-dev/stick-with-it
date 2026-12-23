@@ -5,7 +5,7 @@ import type { Loot, Shelf } from './goods.ts';
 import { LEVELS, PER_WORLD } from './levels.ts';
 import { PARS } from './pars.ts';
 import { TIERS, rankOf } from '../net/rank.ts';
-import type { Refs } from '../net/protocol.ts';
+import type { Look, Refs } from '../net/protocol.ts';
 
 export interface Save {
   v: 1; ts: number;
@@ -173,18 +173,25 @@ export function progressGifts(): Present[] {
   if (got.length) persist();
   return got;
 }
-/** Presents for friends brought into the game and for coming by a friend's link. */
-export function refGifts(r: Refs): Present[] {
-  const out: (Present | null)[] = [];
-  if (r.by) out.push(once('in', { ru: `Подарок от друга: ${r.by}`, en: `A present from ${r.by}`, drops: REF.welcome, box: REF.box }));
-  for (const f of r.list) if (f.ok) out.push(once('r:' + f.k, { ru: `${f.name} в игре!`, en: `${f.name} is in!`, drops: REF.drops, box: REF.box }));
-  const n = refCount();
-  for (const s of REF.steps) if (n >= s.n) out.push(once(`rs${s.n}`, { ru: `Друзей в игре: ${s.n}`, en: `${s.n} friends in the game`, drops: 0, box: -1, key: s.key }));
-  const got = out.filter((p) => p !== null);
-  if (got.length) persist();
-  return got;
+/** A present for friends that waits until the player comes and takes it. */
+export interface Claim extends Present { id: string; kind: 'friend' | 'step' | 'welcome'; name: string; look: Look }
+const PLAIN: Look = ['drop', '', ''];
+/** Everything not taken yet: for coming by a friend's link, for each friend who plays, for several friends. */
+export function refClaims(r: Refs): Claim[] {
+  const out: Claim[] = [], n = refCount(r);
+  if (r.by) out.push({ id: 'in', kind: 'welcome', name: r.by, look: r.byLook ?? PLAIN, ru: 'Подарок от друга', en: 'A present from a friend', drops: REF.welcome, box: REF.box });
+  for (const f of r.list) if (f.ok) out.push({ id: 'r:' + f.k, kind: 'friend', name: f.name, look: f.look ?? PLAIN, ru: 'Подарок за друга', en: 'A present for your friend', drops: REF.drops, box: REF.box });
+  for (const s of REF.steps) if (n >= s.n) out.push({ id: `rs${s.n}`, kind: 'step', name: '', look: PLAIN, ru: `Друзей в игре: ${s.n}`, en: `Friends in the game: ${s.n}`, drops: 0, box: -1, key: s.key });
+  return out.filter((c) => !save.got.includes(c.id));
 }
-export const refCount = () => save.got.filter((g) => g.startsWith('r:')).length;
+/** Hands the present over. Saved before any animation, so closing the game loses nothing. */
+export function takeClaim(c: Claim): boolean {
+  const ok = !!once(c.id, c);
+  if (ok) persist();
+  return ok;
+}
+/** Friends who have started to play, including those who have deleted themselves since. */
+export const refCount = (r: Refs) => new Set([...save.got.filter((g) => g.startsWith('r:')), ...r.list.filter((f) => f.ok).map((f) => 'r:' + f.k)]).size;
 /** Presents for every tier reached so far. */
 export function rankGifts(peak: number): Present[] {
   const out: (Present | null)[] = [];

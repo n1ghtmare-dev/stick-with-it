@@ -79,3 +79,18 @@ test('the training rival can climb', () => {
   }).sort((a, b) => a - b);
   assert.ok(m[6] >= 15, m.join());
 });
+
+test('presents for friends wait to be taken and come only once', async () => {
+  // The save module expects a browser around it.
+  Object.assign(globalThis, { location: new URL('http://x/'), window: { setTimeout: () => 0 } });
+  const { refClaims, refCount, save, takeClaim } = await import('../src/game/store.ts');
+  const f = (n: number, ok = true) => ({ k: 'k' + n, name: 'F' + n, ok }), refs = { code: 'ABCDEF', by: 'Аня', list: [f(1), f(2, false), f(3), f(4)] };
+  const c = refClaims(refs), was = save.drops;
+  assert.deepEqual(c.map((q) => q.id), ['in', 'r:k1', 'r:k3', 'r:k4', 'rs3']);
+  assert.equal(save.drops, was, 'nothing is given before the player takes it');
+  assert.ok(takeClaim(c[1]) && !takeClaim(c[1]));
+  assert.deepEqual([save.drops - was, save.box[1], refCount(refs)], [200, 1, 3]);
+  assert.ok(takeClaim(c[4]) && save.own.includes('hat:hearts'));
+  assert.deepEqual(refClaims(refs).map((q) => q.id), ['in', 'r:k3', 'r:k4']);
+  assert.equal(refCount({ ...refs, list: [] }), 1, 'a friend who has left the game still counts once rewarded');
+});

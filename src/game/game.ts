@@ -62,6 +62,8 @@ export class Game {
   intro: Intro | null = null;
   rival: Rival | null = null;
   fps = 60;
+  /** A full-screen scene hides the world: no need to draw it. */
+  covered = false;
   /** Fitting room: things the hero tries on, and where on the screen it stands (shares of the size). */
   stage: { skin: string; hat: string; trail: string; x: number; y: number } | null = null;
 
@@ -186,6 +188,8 @@ export class Game {
     this.setBiome(0, true); this.focus();
     this.hooks.hud();
   }
+  /** Milliseconds since the rival's phone was last heard. */
+  get silence() { return this.duel && !this.brain && !this.duel.over ? performance.now() - this.heardAt : 0; }
   get ammo() { return this.duel?.ammo() ?? 0; }
 
   /** Applies a relayed packet from the rival. */
@@ -320,7 +324,7 @@ export class Game {
     this.adapt(raw);
     this.raw = raw;
     if (!this.paused) this.update(dt);
-    this.draw(dt);
+    if (!this.covered) this.draw(dt);
   }
 
   /** Lowers the resolution on slow devices instead of dropping frames. */

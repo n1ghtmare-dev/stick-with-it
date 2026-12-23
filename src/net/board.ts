@@ -1,7 +1,7 @@
 /** Leaderboard requests. Everything here is optional: without a connection the game simply plays on. */
 import { expire } from '../core/net.ts';
 import { initData } from '../platform/telegram.ts';
-import type { BoardKind, BoardView } from './protocol.ts';
+import type { BoardKind, BoardView, Profile } from './protocol.ts';
 
 async function call<T>(path: string, body?: object): Promise<T | null> {
   try {
@@ -12,6 +12,8 @@ async function call<T>(path: string, body?: object): Promise<T | null> {
 }
 
 export const loadBoard = (kind: BoardKind, day: number, friends: boolean) => call<BoardView>(`/board?b=${kind}&day=${day}${friends ? '&f=1' : ''}`);
+
+export const loadProfile = (k: string) => call<Profile>(`/profile?k=${k}`);
 
 /** Opened when the climb starts, so the server knows how long it took. */
 export const openRun = (day: number): Promise<string> => (initData() ? call<{ id: string }>('/run', { day }).then((r) => r?.id ?? '') : Promise.resolve(''));

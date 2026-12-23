@@ -1,15 +1,15 @@
 /** Duel rooms. Clients simulate themselves; the server pairs them, relays and keeps the score. */
 import { randomBytes, randomInt } from 'node:crypto';
-import { COUNTDOWN, MEETING, PROTOCOL, WINS } from '../src/net/protocol.ts';
+import { COUNTDOWN, MEETING, PROTOCOL, WINS, drowned } from '../src/net/protocol.ts';
 import type { ClientMsg, Friend, PackedInput, Player, ServerMsg } from '../src/net/protocol.ts';
 import { cleanName, sourceOf, verifyInit } from './auth.ts';
 import { newCode } from './store.ts';
 import type { Store } from './store.ts';
 
 export interface Conn { send(m: ServerMsg): void; close(): void }
-interface Client { conn: Conn; id: string; name: string; tg: boolean; skin: string; hat: string; trail: string; room: Room | null; /** Last rival, may be offered friendship. */ last?: string; /** The app is minimised: time does not count. */ away?: boolean }
-interface Seat { p: Player; c: Client | null; again: boolean; dead: number; m: number; gone?: NodeJS.Timeout }
-interface Room { /** A random duel: cups are at stake, Telegram ids stay hidden. */ rnd?: boolean; met?: boolean; /** Friend invited by name; gets the challenge right inside the game. */ call?: string; code: string; seats: Seat[]; score: [number, number]; round: number; live: boolean; over: boolean; startAt: number; timer?: NodeJS.Timeout; at: number }
+interface Client { conn: Conn; id: string; name: string; tg: boolean; skin: string; hat: string; trail: string; room: Room | null; /** Last rival, may be offered friendship. */ last?: string; /** The app is minimised: time does not count. */ away?: boolean; /** Offers of friendship made in this visit. */ offers?: number }
+interface Seat { p: Player; c: Client | null; again: boolean; dead: number; m: number; /** When the phone was last heard in this round. */ heard: number; gone?: NodeJS.Timeout }
+interface Room { /** A random duel: cups are at stake, Telegram ids stay hidden. */ rnd?: boolean; met?: boolean; /** Friend invited by name; gets the challenge right inside the game. */ call?: string; code: string; seats: Seat[]; score: [number, number]; round: number; live: boolean; over: boolean; startAt: number; /** Countdown of the round, ms. */ ms: number; timer?: NodeJS.Timeout; at: number }
 export type Note = 'pal' | 'ref' | 'seek';
 export interface Deps {
   store: Store; token: string;
@@ -90,6 +90,7 @@ export class Rooms {
     const id = u ? String(u.id) : 'g' + guest, name = u ? cleanName(u.first_name) : (m.lang === 'ru' ? 'Гость ' : 'Guest ') + guest.slice(0, 3);
     const c: Client = { conn, id, name, tg: !!u, skin: ID.test(m.skin) ? m.skin : 'drop', hat: ID.test(m.hat) ? m.hat : '', trail: ID.test(m.trail) ? m.trail : '', room: null };
     if (u) this.d.store.touch(id, name, u.language_code ?? 'en', sourceOf(u.start), this.inviter(u.start));
+    if (u) this.d.store.setLook(id, [c.skin, c.hat, c.trail]);
     if (!this.online.has(id)) { this.online.set(id, new Set()); this.since.set(id, Date.now()); }
     this.online.get(id)!.add(c);
     this.me(c);
@@ -114,7 +115,7 @@ export class Rooms {
   private friends(id: string): Friend[] {
     const { users } = this.d.store.data;
     return Object.entries(users[id]?.friends ?? {}).filter(([f]) => users[f])
-      .map(([f, [w, l]]) => ({ id: f, name: users[f].name, w, l, on: this.online.has(f), cups: users[f].cups ?? 0 }))
+      .map(([f, [w, l]]) => ({ k: this.d.store.keyOf(f), look: this.d.store.lookOf(f), id: f, name: users[f].name, w, l, on: this.online.has(f), cups: users[f].cups ?? 0 }))
       .sort((a, b) => +b.on - +a.on || b.w + b.l - a.w - a.l).slice(0, 100);
   }
   private push(id: string) { for (const c of this.online.get(id) ?? []) c.conn.send({ t: 'friends', friends: this.friends(id), asks: this.d.store.asks(id) }); }
@@ -127,7 +128,7 @@ export class Rooms {
       case 'join': this.unseek(c); this.join(c, String(m.code)); return;
       case 'leave': this.unseek(c); this.leave(c); return;
       case 'seek': if (m.on) this.seek(c); else this.unseek(c); return;
-      case 'pal': this.pal(c); return;
+      case 'pal': this.pal(c, typeof m.k === 'string' ? m.k : ''); return;
       case 'answer': {
         const f = this.d.store.answer(c.id, String(m.k), !!m.yes);
         if (f) this.united(c.id, f); else this.push(c.id);
@@ -136,7 +137,7 @@ export class Rooms {
       case 'bell': if (c.tg) this.d.store.setBell(c.id, !!m.on); return;
       case 'invite': this.invite(c, String(m.id)); return;
       case 'away': this.clock(c.id); c.away = !!m.on; if (!c.away) this.match(); return;
-      case 'look': if (ID.test(m.skin) && ID.test(m.hat)) { c.skin = m.skin; c.hat = m.hat; c.trail = ID.test(m.trail) ? m.trail : ''; } return;
+      case 'look': if (ID.test(m.skin) && ID.test(m.hat)) { c.skin = m.skin; c.hat = m.hat; c.trail = ID.test(m.trail) ? m.trail : ''; if (c.tg) this.d.store.setLook(c.id, [c.skin, c.hat, c.trail]); } return;
       case 'decline': {
         const q = this.rooms.get(String(m.code));
         if (!q || q.call !== c.id) return;
@@ -160,6 +161,7 @@ export class Rooms {
         break;
       case 'n': {
         if (!r.live || m.r !== r.round || !Array.isArray(m.q) || !Array.isArray(m.s)) break;
+        me.heard = Date.now();
         if (!me.dead) me.m = Math.round(Math.max(0, num(m.m, 99999)));
         peer?.send({
           t: 'n', r: m.r, k: num(m.k, 1e6), a: num(m.a, 1e5), f: num(m.f, 1e5), l: num(m.l, 1e4), m: me.m,
@@ -174,7 +176,7 @@ export class Rooms {
   private open(): Room {
     let code: string;
     do code = newCode(); while (this.rooms.has(code));
-    const r: Room = { code, seats: [], score: [0, 0], round: 0, live: false, over: false, startAt: 0, at: Date.now() };
+    const r: Room = { code, seats: [], score: [0, 0], round: 0, live: false, over: false, startAt: 0, ms: 0, at: Date.now() };
     this.rooms.set(code, r);
     return r;
   }
@@ -186,7 +188,7 @@ export class Rooms {
   }
   private player(c: Client): Player { return { id: c.id, name: c.name, skin: c.skin, hat: c.hat, trail: c.trail, cups: this.d.store.data.users[c.id]?.cups ?? 0, tg: c.tg }; }
   private sit(c: Client, r: Room) {
-    r.seats.push({ p: this.player(c), c, again: false, dead: 0, m: 0 });
+    r.seats.push({ p: this.player(c), c, again: false, dead: 0, m: 0, heard: 0 });
     c.room = r; r.at = Date.now();
     this.announce(r);
   }
@@ -227,8 +229,8 @@ export class Rooms {
     for (const s of r.seats) s.p.cups = this.d.store.data.users[s.p.id]?.cups ?? 0;
     if (a.c) a.c.last = b.p.id; if (b.c) b.c.last = a.p.id;
     clearTimeout(r.timer); r.timer = undefined;
-    r.round++; r.live = true; r.over = false; r.at = Date.now(); r.startAt = r.at + ms;
-    for (const s of r.seats) { s.dead = 0; s.m = 0; s.again = false; }
+    r.round++; r.live = true; r.over = false; r.at = Date.now(); r.startAt = r.at + ms; r.ms = ms;
+    for (const s of r.seats) { s.heard = r.startAt; s.dead = 0; s.m = 0; s.again = false; }
     const m: ServerMsg = { t: 'go', seed: randomInt(1e9), round: r.round, ms, score: r.score };
     for (const s of r.seats) s.c?.conn.send(m);
   }
@@ -238,18 +240,20 @@ export class Rooms {
     if (r.timer) return;
     r.timer = setTimeout(() => {
       const [a, b] = r.seats;
-      const w = !a.dead ? 0 : !b.dead ? 1 : a.dead !== b.dead ? +(b.dead > a.dead) : +(b.m > a.m);
+      // A phone that went silent cannot report its own end, but the goo is the same for both.
+      const now = Date.now(), gone = (s: Seat, o: Seat) => !s.dead && o.dead > 0 && now - s.heard > 1500 && (s.m <= o.m || drowned(s.m, o.dead / 120 - r.ms / 1000));
+      const w = gone(a, b) ? 1 : gone(b, a) ? 0 : !a.dead ? 0 : !b.dead ? 1 : a.dead !== b.dead ? +(b.dead > a.dead) : +(b.m > a.m);
       this.finish(r, w);
     }, 400);
   }
-  private finish(r: Room, w: number, forfeit = false) {
+  private finish(r: Room, w: number, quit?: 'left' | 'lost') {
     if (!r.live) return;
     clearTimeout(r.timer); r.timer = undefined;
     r.live = false; r.at = Date.now();
-    r.score[w] = forfeit ? WINS : r.score[w] + 1;
+    r.score[w] = quit ? WINS : r.score[w] + 1;
     r.over = r.score[w] >= WINS;
     const cups = r.over && r.rnd ? this.rate(r, w) : null;
-    for (const s of r.seats) s.c?.conn.send({ t: 'end', winner: w, score: r.score, m: [r.seats[0].m, r.seats[1].m], over: r.over, ...cups });
+    for (const s of r.seats) s.c?.conn.send({ t: 'end', winner: w, score: r.score, m: [r.seats[0].m, r.seats[1].m], over: r.over, ...(quit ? { quit } : {}), ...cups });
     if (r.over) { this.d.store.result(r.seats[w].p.id, r.seats[1 - w].p.id); for (const s of r.seats) this.push(s.p.id); }
     else r.timer = setTimeout(() => this.go(r), this.d.pause ?? 3200);
   }
@@ -305,7 +309,7 @@ export class Rooms {
     this.queue = this.queue.filter((q) => q.c !== a && q.c !== b);
     const r = this.open();
     r.rnd = true;
-    for (const c of [a, b]) { r.seats.push({ p: this.player(c), c, again: false, dead: 0, m: 0 }); c.room = r; }
+    for (const c of [a, b]) { r.seats.push({ p: this.player(c), c, again: false, dead: 0, m: 0, heard: 0 }); c.room = r; }
     this.announce(r);
     this.go(r);
     this.spread();
@@ -323,16 +327,20 @@ export class Rooms {
 
   /* ───────────── friendship ───────────── */
 
-  private pal(c: Client) {
-    const { store } = this.d, to = c.last ?? '', users = store.data.users;
-    if (!c.tg || !to || isGuest(to) || !users[to] || users[c.id]?.friends[to]) return;
+  /** To the last rival, or to anyone by the key from the profile. */
+  private pal(c: Client, key: string) {
+    const { store } = this.d, to = key ? store.byKey(key) : c.last ?? '', users = store.data.users;
+    if (!c.tg || !to || to === c.id || isGuest(to) || !users[to] || users[c.id]?.friends[to]) return;
     // Both want it: no questions left.
     if (users[c.id]?.asks?.[to]) { store.befriend(c.id, to); this.united(c.id, to); return; }
+    // From the leaderboard one could write to everybody: a few offers a visit are enough.
+    if (key && (c.offers = (c.offers ?? 0) + 1) > 10) { c.conn.send({ t: 'err', e: 'wait' }); return; }
     const fresh = store.ask(c.id, to), here = this.online.get(to);
     c.conn.send({ t: 'pal', s: 'sent', name: users[to].name });
     this.push(to);
     for (const q of here ?? []) q.conn.send({ t: 'pal', s: 'wants', name: c.name });
-    if (!here && fresh) this.d.note?.('pal', to, c.name);
+    // The bot speaks up only for those who have really met in a fight.
+    if (!here && fresh && !key) this.d.note?.('pal', to, c.name);
   }
   private united(a: string, b: string) {
     const { users } = this.d.store.data;
@@ -360,11 +368,11 @@ export class Rooms {
     r.call = undefined;
   }
 
-  private leave(c: Client) {
+  private leave(c: Client, quit: 'left' | 'lost' = 'left') {
     const r = c.room, i = r ? r.seats.findIndex((s) => s.c === c) : -1;
     if (!r || i < 0) { c.room = null; return; }
     // Walking out between rounds is a defeat too, otherwise the loser of the first round would just leave.
-    if (r.seats.length === 2 && r.round > 0 && !r.over) { r.live = true; this.finish(r, 1 - i, true); }
+    if (r.seats.length === 2 && r.round > 0 && !r.over) { r.live = true; this.finish(r, 1 - i, quit); }
     clearTimeout(r.timer);
     r.seats[1 - i]?.c?.conn.send({ t: 'left' });
     for (const s of r.seats) { clearTimeout(s.gone); if (s.c) s.c.room = null; }
@@ -382,6 +390,6 @@ export class Rooms {
     const r = c.room, s = r?.seats.find((q) => q.c === c);
     if (!r || !s) return;
     s.c = null;
-    if (r.seats.length === 2) s.gone = setTimeout(() => { s.c = c; this.leave(c); }, this.d.grace ?? 9000);
+    if (r.seats.length === 2) s.gone = setTimeout(() => { s.c = c; this.leave(c, 'lost'); }, this.d.grace ?? 9000);
   }
 }

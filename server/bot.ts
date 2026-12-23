@@ -155,7 +155,7 @@ export class Bot {
   async note(kind: 'pal' | 'ref' | 'seek', to: string, from: string, ru: boolean): Promise<boolean> {
     const n = `<b>${esc(from)}</b>`, [text, button, page] = {
       pal: ru ? [`🤝 ${n} хочет дружить после вашей дуэли!`, '🤝 Ответить', '?duel=1'] : [`🤝 ${n} wants to be friends after your duel!`, '🤝 Answer', '?duel=1'],
-      ref: ru ? [`🎁 ${n} уже в игре! Сундук и 200 капель за приглашение твои.`, '🎁 Забрать', ''] : [`🎁 ${n} is in the game! A chest and 200 drops for the invitation are yours.`, '🎁 Collect', ''],
+      ref: ru ? [`🎁 ${n} уже в игре! Сундук и 200 капель ждут тебя.`, '🎁 Забрать', '?gift=1'] : [`🎁 ${n} is in the game! A chest and 200 drops are waiting for you.`, '🎁 Collect', '?gift=1'],
       seek: ru ? [`⚔️ ${n} прямо сейчас ищет соперника.`, '⚔️ В бой', '?duel=find'] : [`⚔️ ${n} is looking for a rival right now.`, '⚔️ Fight', '?duel=find'],
     }[kind];
     return !!await this.send(to, text, [[{ text: button, web_app: { url: GAME + page } }]]);

@@ -1,8 +1,8 @@
 /** Tiny JSON database: enough for tens of thousands of players, written atomically. */
-import { createHash, randomInt } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomInt } from 'node:crypto';
 import type { AdminData } from '../src/admin/types.ts';
 import { cupsFor, rankName } from '../src/net/rank.ts';
-import type { Ask, Refs } from '../src/net/protocol.ts';
+import type { Ask, Look, Profile, Refs } from '../src/net/protocol.ts';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 
 export type Score = [metres: number, at: number];
@@ -11,6 +11,8 @@ export interface User { name: string; lang: 'ru' | 'en'; src: string; at: number
   un?: string; plat?: string; days?: number[]; time?: number; opens?: number;
   /** Own report of the game: bit per finished level, stars, drops, app launches of the blob, pops. */
   pr?: Progress;
+  /** What the blob wears. */
+  look?: Look;
   /** Random duels: cups now, the best ever, matches played. */
   cups?: number; peak?: number; rated?: number;
   /** Friendship offers waiting for an answer: who and when. */
@@ -26,15 +28,17 @@ export const newCode = () => Array.from({ length: 6 }, () => ABC[randomInt(ABC.l
 /** Lets a player point at another one without learning the Telegram id. */
 const alias = (from: string, to: string) => createHash('sha256').update(`${from}>${to}`).digest('hex').slice(0, 12);
 export const dayOf = (ms: number) => Math.floor((ms + 3 * 3600_000) / 86400_000);
-interface Data { users: Record<string, User>; duels: number; /** Telegram id of the owner. */ admin?: string; /** New players the owner has not been told about yet. */ news: string[]; /** Duels and seconds played per day. */ log: Record<string, { d: number; t: number }>; /** Daily route results by day number. */ days: Record<string, Record<string, Score>> }
+interface Data { users: Record<string, User>; duels: number; /** Secret behind the profile keys. */ salt: string; /** Telegram id of the owner. */ admin?: string; /** New players the owner has not been told about yet. */ news: string[]; /** Duels and seconds played per day. */ log: Record<string, { d: number; t: number }>; /** Daily route results by day number. */ days: Record<string, Record<string, Score>> }
 
 export class Store {
   private file: string;
   private dirty = false;
   private codes = new Map<string, string>();
+  /** Profile keys both ways. */
+  private keys = new Map<string, string>(); private owners = new Map<string, string>();
   /** An invited newcomer has started to play. */
   onRef: (inviter: string, newcomer: string) => void = () => {};
-  data: Data = { users: {}, duels: 0, days: {}, log: {}, news: [] };
+  data: Data = { users: {}, duels: 0, days: {}, log: {}, news: [], salt: '' };
 
   constructor(file: string) {
     this.file = file;
@@ -43,6 +47,8 @@ export class Store {
     for (const u of Object.values(this.data.users)) u.wins ??= Object.values(u.friends).reduce((s, [w]) => s + w, 0);
     for (const u of Object.values(this.data.users)) u.days ??= [...new Set([dayOf(u.at), dayOf(u.seen)])];
     for (const [id, u] of Object.entries(this.data.users)) if (u.code) this.codes.set(u.code, id);
+    if (!this.data.salt) { this.data.salt = randomBytes(16).toString('hex'); this.dirty = true; }
+    for (const id of Object.keys(this.data.users)) this.keyOf(id);
     setInterval(() => this.flush(), 3000).unref();
   }
   /** Creates or refreshes a player; the traffic source and the inviter are remembered only once. */
@@ -65,10 +71,29 @@ export class Store {
     if (!u.code) { do u.code = newCode(); while (this.codes.has(u.code)); this.codes.set(u.code, id); this.dirty = true; }
     return u.code;
   }
+  /** Public key of a profile. Unlike a plain hash it cannot be turned back into a Telegram id. */
+  keyOf(id: string): string {
+    let k = this.keys.get(id);
+    if (!k) { k = createHmac('sha256', this.data.salt).update(id).digest('hex').slice(0, 16); this.keys.set(id, k); this.owners.set(k, id); }
+    return k;
+  }
+  byKey(k: string): string { const id = this.owners.get(k) ?? ''; return this.data.users[id] ? id : ''; }
+  lookOf(id: string): Look { return this.data.users[id]?.look ?? ['drop', '', '']; }
+  setLook(id: string, look: Look) { const u = this.data.users[id]; if (u && String(u.look) !== String(look)) { u.look = look; this.dirty = true; } }
+  profile(id: string, viewer: string, online: boolean): Profile {
+    const { users } = this.data, u = users[id], cups = u.cups ?? 0, vs = users[viewer]?.friends[id];
+    let lv = 0;
+    for (let b = u.pr?.lv ?? 0; b; b &= b - 1) lv++;
+    return {
+      k: this.keyOf(id), name: u.name, look: this.lookOf(id), me: id === viewer, fr: !!vs, ...(vs ? { on: online, vs, id } : {}), ...(u.asks?.[viewer] ? { sent: true } : {}),
+      cups, peak: Math.max(u.peak ?? 0, cups), place: cups ? 1 + Object.values(users).filter((q) => (q.cups ?? 0) > cups).length : 0,
+      climb: u.best?.[0] ?? 0, lv, stars: u.pr?.stars ?? 0, wins: u.wins ?? 0,
+    };
+  }
   byCode(code: string) { return this.codes.get(code) ?? ''; }
   refs(id: string): Refs {
     const { users } = this.data, u = users[id];
-    return { code: this.codeOf(id), by: users[u?.by ?? '']?.name ?? '', list: (u?.refs ?? []).filter((r) => users[r]).slice(-100).map((r) => ({ k: alias(r, id), name: users[r].name, ok: !!users[r].ok })) };
+    return { code: this.codeOf(id), by: users[u?.by ?? '']?.name ?? '', ...(users[u?.by ?? ''] ? { byLook: this.lookOf(u!.by!) } : {}), list: (u?.refs ?? []).filter((r) => users[r]).slice(-100).map((r) => ({ k: alias(r, id), name: users[r].name, ok: !!users[r].ok, look: this.lookOf(r) })) };
   }
   /** The inviter is rewarded for a friend who plays, not for a click. */
   private settled(id: string) {
@@ -128,11 +153,11 @@ export class Store {
   }
   asks(id: string): Ask[] {
     const { users } = this.data;
-    return Object.keys(users[id]?.asks ?? {}).filter((f) => users[f]).map((f) => ({ k: alias(f, id), name: users[f].name, cups: users[f].cups ?? 0 }));
+    return Object.keys(users[id]?.asks ?? {}).filter((f) => users[f]).map((f) => ({ k: this.keyOf(f), look: this.lookOf(f), name: users[f].name, cups: users[f].cups ?? 0 }));
   }
   /** Settles an offer by its key; returns the other player when they have become friends. */
   answer(id: string, key: string, yes: boolean): string {
-    const u = this.data.users[id], from = Object.keys(u?.asks ?? {}).find((f) => alias(f, id) === key);
+    const u = this.data.users[id], from = Object.keys(u?.asks ?? {}).find((f) => this.keyOf(f) === key);
     if (!u || !from) return '';
     delete u.asks![from];
     this.dirty = true;

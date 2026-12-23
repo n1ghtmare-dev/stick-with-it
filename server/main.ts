@@ -139,6 +139,10 @@ async function handle(q: IncomingMessage, r: ServerResponse) {
     if (!['day', 'climb', 'rank'].includes(kind)) return json(r, 400);
     return json(r, 200, board.view(kind, Number(u.searchParams.get('day')) || 0, String(player(q)?.id ?? ''), u.searchParams.has('f')));
   }
+  if (path === '/profile' && !post) {
+    const id = store.byKey(u.searchParams.get('k') ?? '');
+    return id ? json(r, 200, store.profile(id, String(player(q)?.id ?? ''), rooms.isOnline(id))) : json(r, 404);
+  }
   if ((path === '/run' || path === '/score') && post) {
     const p = player(q);
     if (!p) return json(r, 403);
