@@ -3,8 +3,8 @@ import { randomBytes } from 'node:crypto';
 import type { BoardKind, BoardRow, BoardView } from '../src/net/protocol.ts';
 import type { Store } from './store.ts';
 
-/** Nobody climbs faster: the best human runs stay under 10 m/s. */
-const MAX_SPEED = 20, HEAD_START = 30, RUN_TTL = 3 * 3600_000, TOP = 50;
+/** Nobody climbs faster: the best human runs stay under 10 m/s; the head start covers the powers that throw you up. */
+const MAX_SPEED = 20, HEAD_START = 60, RUN_TTL = 3 * 3600_000, TOP = 50;
 const utcDay = (now: number) => Math.floor(now / 86400000);
 
 export class Board {

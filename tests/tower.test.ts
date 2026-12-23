@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { STEP, Sim, closest } from '../src/game/sim.ts';
+import type { Body } from '../src/game/sim.ts';
+import { Lava, POWERS, cruise, towerChunk, zoneAt } from '../src/game/tower.ts';
+import { Streamer, climbChunk } from '../src/game/worldgen.ts';
+import type { Builder } from '../src/game/builder.ts';
+
+const tower = (make: (i: number) => Builder, n: number) => {
+  const s = new Sim();
+  new Streamer(s, (k) => make(+k)).sync(Array.from({ length: n }, (_, i) => String(i)));
+  return s;
+};
+/** Points of the outline of `a` that lie inside `b`. */
+const inside = (a: Body, b: Body) => {
+  if (Math.hypot(a.x - b.x, a.y - b.y) > a.br + b.br) return false;
+  for (let k = 0; k < a.n; k += 2) if (closest(b, a.x + a.pts[k * 2] * a.ca - a.pts[k * 2 + 1] * a.sa, a.y + a.pts[k * 2] * a.sa + a.pts[k * 2 + 1] * a.ca) < -4) return true;
+  return false;
+};
+
+for (const [name, make] of [['climb', towerChunk], ['duel', climbChunk]] as const)
+  test(`${name}: saws, lasers and blocks never run into each other`, () => {
+    for (let seed = 1; seed <= 6; seed++) {
+      const s = tower((i) => make(i, seed), 16);
+      for (const p of s.picks) if (p.kind !== 'power') for (const b of s.bodies) if (!b.spin && !b.swing && !b.move) assert.ok(closest(b, p.x, p.y) > 0, `${p.kind} in a block, seed ${seed}`);
+      for (let t = 0; t < 40; t++) {
+        for (let i = 0; i < 24; i++) s.stepWorld(STEP);
+        for (const h of s.hazards) if (h.kind === 'saw') for (const b of s.bodies) assert.ok(closest(b, h.x, h.y) > h.r, `saw in a block, seed ${seed}, ${Math.round(h.x)} ${Math.round(h.y)}`);
+        s.bodies.forEach((a, i) => { if (a.kind !== 'mushroom') for (let j = 0; j < i; j++) if (s.bodies[j].kind !== 'mushroom') assert.ok(!inside(a, s.bodies[j]), `blocks overlap, seed ${seed}, ${Math.round(a.x)} ${Math.round(a.y)}`); });
+        for (const l of s.lasers) for (const b of s.bodies) for (let u = 0; u <= 1; u += 0.04) assert.ok(closest(b, l.x1 + (l.x2 - l.x1) * u, l.y1) > 0, `laser through a block, seed ${seed}`);
+      }
+    }
+  });
+
+test('zones come in a new order and do not repeat side by side', () => {
+  const line = (seed: number) => Array.from({ length: 30 }, (_, k) => zoneAt(k * 100 + 1, seed).ru);
+  assert.deepEqual(line(5), line(5));
+  assert.notDeepEqual(line(5), line(6));
+  for (let seed = 1; seed < 200; seed++) line(seed).forEach((z, i, a) => assert.ok(!i || a[i - 1] !== z, `seed ${seed}: ${z} twice`));
+  assert.ok(new Set(line(5)).size >= 11);
+});
+
+test('every resting place offers two different powers and taking one bursts the other', () => {
+  for (let i = 2; i < 30; i += 2) {
+    const s = towerChunk(i, 77).sim, [a, b] = s.picks.filter((p) => p.kind === 'power');
+    assert.ok(a && b && a.power !== b.power && POWERS[a.power!] && POWERS[b.power!]);
+    s.spawn(a.x, a.y); s.step();
+    assert.ok(a.off && b.off);
+    assert.equal(s.events.find((e) => e.type === 'power')?.id, a.power);
+  }
+});
+
+test('a shield takes one hit, a boost flies through blocks', () => {
+  const s = new Sim(); s.shield = 1; s.air = 1; s.spawn(0, 0);
+  s.hazards.push({ kind: 'saw', x: 10, y: 0, hx: 10, hy: 0, r: 40, speed: 0, ph: 0, a: 0 });
+  s.step();
+  assert.ok(!s.dead && s.shield === 0 && s.guard > 0 && s.charge === 2);
+  s.spawn(0, 0); s.guard = 0; s.step();
+  assert.ok(s.dead);
+  const w = tower((i) => towerChunk(i, 3), 3); w.spawn(0, -400); w.boost = 1.25;
+  for (let t = 0; t < 1.25; t += STEP) w.step();
+  assert.ok(!w.dead && w.y < -2000);
+});
+
+test('the lava never outruns a player for good, erupts, rests and freezes', () => {
+  assert.ok(cruise(500) < 150 && cruise(1000) < 170 && cruise(3000) > cruise(1000));
+  const l = new Lava(); let told = 0;
+  // A calm climber, 6 m/s, stays ahead for a kilometre.
+  for (let t = 0; t < 1000 / 6; t += STEP) { if (l.step(STEP, -t * 180, t * 6, false)) told++; assert.ok(l.y > -t * 180, `caught at ${Math.round(t * 6)} m`); }
+  assert.ok(told >= 4);
+  l.frozen = 2; const y = l.y; l.step(STEP, y - 500, 1000, false); assert.equal(l.y, y);
+  l.rest(y - 500); assert.equal(l.y, y + 400);
+});

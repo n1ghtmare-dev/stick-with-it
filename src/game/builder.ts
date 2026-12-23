@@ -2,7 +2,7 @@
 import { dcos, dsin } from '../core/dmath.ts';
 import { BOUNCE, ICE, SPIKE, box, ngon, outline, slab } from './shapes.ts';
 import { Sim, makeBody } from './sim.ts';
-import type { Body, BodyOpts, Move } from './sim.ts';
+import type { Body, BodyOpts, Move, Pick } from './sim.ts';
 
 export interface Label { x: number; y: number; ru: string; en: string; size: number; rot: number }
 export interface Hint { x: number; y: number; a: number }
@@ -15,6 +15,8 @@ export class Builder {
   labels: Label[] = [];
   hints: Hint[] = [];
   biome: number;
+  /** The resting place, if this piece of the climb has one. */
+  rest: Body | null = null;
   private seed: number;
 
   constructor(biome: number, seed: number, sim = new Sim()) { this.biome = biome; this.seed = seed; this.sim = sim; }
@@ -73,11 +75,13 @@ export class Builder {
   }
   laser(x1: number, y1: number, x2: number, y2: number, T = 2.4, on = 0.5, ph = 0) { this.sim.lasers.push({ x1, y1, x2, y2, T, on, ph }); }
 
-  private pick(kind: 'gem' | 'orb' | 'crystal', r: number, xy: number[]) {
+  private pick(kind: Pick['kind'], r: number, xy: number[]) {
     for (let i = 0; i < xy.length; i += 2) this.sim.picks.push({ kind, x: xy[i], y: xy[i + 1], r, off: false, tm: 0, id: this.sim.picks.length });
   }
   gem(...xy: number[]) { this.pick('gem', 22, xy); }
   orb(...xy: number[]) { this.pick('orb', 34, xy); }
+  /** One of two powers above a resting place; taking one bursts the other. */
+  power(x: number, y: number, power: number) { this.pick('power', 42, [x, y]); this.sim.picks[this.sim.picks.length - 1].power = power; }
   crystal(x: number, y: number) { this.pick('crystal', 44, [x, y]); }
 
   cannon(x: number, y: number, deg: number, sweep = 0, T = 3) {

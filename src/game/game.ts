@@ -11,6 +11,7 @@ import { Brain } from './brain.ts';
 import { Effects } from '../render/fx.ts';
 import { GL, mixHex, rgba } from '../render/gl.ts';
 import type { Mesh } from '../render/gl.ts';
+import { powerIcon } from '../ui/power.ts';
 import { PALETTES, terrainMesh } from '../render/terrain.ts';
 import type { Builder, Hint, Label } from './builder.ts';
 import { buildLevel } from './levels.ts';
@@ -21,14 +22,20 @@ import { Intro, LAND, POP } from './intro.ts';
 import { R, STEP, Sim, laserOn } from './sim.ts';
 import type { Body, SimEvent, Snapshot } from './sim.ts';
 import { persist, save } from './store.ts';
-import { CHUNK, CLIMB_CHUNK, METRE, Streamer, climbChunk, crystalPos, freeChunk, hasCrystal } from './worldgen.ts';
+import { Lava, POWERS, TWISTS, ZONE, isGold, towerChunk } from './tower.ts';
+import type { PowerId } from './tower.ts';
+import { CHUNK, CLIMB_CHUNK, METRE, Streamer, crystalPos, freeChunk, hasCrystal } from './worldgen.ts';
 
+/** Somebody's best height, a line across the tower. */
+export interface Mark { m: number; name: string; c: number; own?: boolean }
 export type Mode = 'menu' | 'level' | 'climb' | 'free' | 'duel';
 export { INK_COST };
 export interface Hooks {
   hud(): void;
   win(gems: number, launches: number, ms: number): void;
   climbEnd(metres: number, gems: number): void;
+  /** A mark of a friend or the own record has been left behind. */
+  passed(m: Mark): void;
   toast(ru: string, en: string): void;
   /** The opening flight has begun or ended. */
   scene(): void;
@@ -58,6 +65,8 @@ export class Game {
   /** Direction and distance to the nearest crystal (open world). */
   compass = { a: 0, d: 0, on: false };
   daily = false;
+  /** Powers in use: metres (or seconds for ice) that are left. */
+  powers: { id: PowerId; left: number }[] = [];
   /** Opening flight of a level, if one is playing. */
   intro: Intro | null = null;
   rival: Rival | null = null;
@@ -83,7 +92,8 @@ export class Game {
   private av = { x: 0, y: 0, p: 0 };
   private pre = new Float32Array(44);
   private after = 0; private over = false;
-  private goo = 1e9;
+  private goo = 1e9; private lava: Lava | null = null; private seed = 0; private zone = 0; private until: Partial<Record<PowerId, number>> = {}; private twist = -1;
+  private marks: { l: LabelTex; m: Mark; done: number }[] = []; private icons: WebGLTexture[] = [];
   private safe = { x: 0, y: 0 }; private savedAt = 0;
   private buffered = 0;
   private cannonKick = 0;
@@ -119,6 +129,8 @@ export class Game {
     for (const b of this.sim.bodies) this.freeBody(b);
     for (const l of this.labels) this.gl.freeTexture(l.tex);
     if (this.rival) { this.gl.freeTexture(this.rival.name.tex); this.rival = null; }
+    for (const q of this.marks) this.gl.freeTexture(q.l.tex);
+    this.marks = []; this.lava = null; this.zone = 0; this.until = {}; this.powers = []; this.twist = -1;
     this.duel = null; this.brain = null; this.ink = 0; this.lead = null; this.pace = 1; this.popped = [false, false]; this.deadSeen = [0, 0]; this.glide.forEach((g) => { g.x = g.y = 0; });
     this.labels = []; this.hints = []; this.stream = null; this.start = null;
     this.fx.clear(); this.blob.reset(); this.blob.size = 1;
@@ -163,16 +175,28 @@ export class Game {
     this.clearWorld();
     this.mode = 'climb'; this.daily = daily;
     const seed = daily ? day * 7919 + 3 : (Math.random() * 1e9) | 0;
-    this.sim = new Sim(); this.sim.air = 1;
-    this.stream = new Streamer(this.sim, (k) => { const c = climbChunk(+k, seed); this.adopt(c); return c; });
-    this.stream.onDrop = (c) => c.sim.bodies.forEach((o) => this.freeBody(o));
+    this.seed = seed; this.twist = daily ? day % TWISTS.length : -1;
+    this.sim = new Sim(); this.sim.air = this.twist === 2 ? 2 : 1;
+    if (this.twist === 0) this.sim.gravity = 1080;
+    if (this.twist === 3) this.sim.shield = 1;
+    this.stream = new Streamer(this.sim, (k) => { const c = towerChunk(+k, seed); this.adopt(c); return c; });
+    this.stream.onDrop = (c) => this.unload(c);
     this.stream.sync(['0', '1']);
     this.sim.spawn(0, -30);
-    this.goo = 700;
+    this.lava = new Lava(); this.goo = this.lava.y;
     this.setBiome(0, true); this.focus();
     this.hooks.hud();
   }
 
+  private unload(c: Builder) {
+    c.sim.bodies.forEach((o) => this.freeBody(o));
+    this.labels = this.labels.filter((t) => { if (!c.labels.includes(t.l)) return true; this.gl.freeTexture(t.tex); return false; });
+  }
+  /** Heights to beat on the way up; may arrive after the start. */
+  setMarks(list: Mark[]) {
+    for (const q of this.marks) this.gl.freeTexture(q.l.tex);
+    this.marks = this.mode === 'climb' ? list.filter((q) => q.m > this.metres + 3).map((m) => ({ m, done: 0, l: this.makeLabel({ x: 0, y: -20 - m.m * METRE, ru: `${m.name} · ${m.m} м`, en: `${m.name} · ${m.m} m`, size: 34, rot: 0 }) })) : [];
+  }
   /** One tower, two blobs, one deterministic world on both phones. */
   playDuel(seed: number, side: number, rival: Player, ms: number, round: number, bot = false) {
     this.clearWorld();
@@ -231,10 +255,7 @@ export class Game {
     this.sim = new Sim(); this.sim.air = 1;
     const taken = new Set(save.free.cr);
     this.stream = new Streamer(this.sim, (k) => { const [x, y] = k.split(',').map(Number), c = freeChunk(x, y, taken); this.adopt(c); return c; });
-    this.stream.onDrop = (c) => {
-      c.sim.bodies.forEach((o) => this.freeBody(o));
-      this.labels = this.labels.filter((t) => { if (!c.labels.includes(t.l)) return true; this.gl.freeTexture(t.tex); return false; });
-    };
+    this.stream.onDrop = (c) => this.unload(c);
     this.safe = save.free.x || save.free.y ? { x: save.free.x, y: save.free.y } : { x: 0, y: -110 };
     this.sim.spawn(this.safe.x, this.safe.y);
     this.syncFree();
@@ -555,15 +576,37 @@ export class Game {
       this.goo = this.duel.goo();
       this.setBiome(this.localBiome());
     } else if (this.mode === 'climb') {
-      const m = Math.max(0, Math.floor((-20 - s.y) / METRE));
+      const m = Math.max(0, Math.floor((-20 - s.y) / METRE)), lava = this.lava!;
       if (m > this.metres && !s.dead) { this.metres = m; this.hooks.hud(); }
       const c = Math.max(0, Math.floor(-s.y / CLIMB_CHUNK));
       this.stream!.sync([c - 1, c, c + 1].filter((i) => i >= 0).map(String));
       this.setBiome(this.localBiome());
-      if (s.launches > 0) this.goo = Math.min(this.goo - (72 + Math.min(250, this.metres * 0.5)) * g, s.dead ? 1e9 : s.y + 1250);
-      if (!s.dead && s.y > this.goo - 12) {
-        s.dead = true; s.at = s.cannon = null;
-        this.onEvent({ type: 'die', x: s.x, y: s.y, nx: 0, ny: -1, v: 0 });
+      const z = Math.floor(this.metres / ZONE);
+      if (z > this.zone) { this.zone = z; sound.play('up'); haptic('success'); this.fx.ring(s.x, s.y, 300, PALETTES[this.biome].accent, 0.7); }
+      for (const b of this.stream!.chunks) if (b.rest && b.rest === s.at) { b.rest = null; lava.rest(s.y); this.fx.ring(s.x, s.y, 200, 0xffffff, 0.5); }
+      if (s.launches > 0 && !s.dead && s.boost <= 0) {
+        const was = lava.frozen;
+        if (lava.step(g, s.y, this.metres, isGold(this.metres, this.seed))) { sound.play('ignite'); haptic('heavy'); }
+        if (lava.rage > 0) this.cam.shake = Math.max(this.cam.shake, 3);
+        if (was > 0 && lava.frozen <= 0) { sound.play('crack'); this.hooks.hud(); }
+      }
+      this.goo = lava.y;
+      if (!s.dead && s.boost <= 0 && s.y > this.goo - 12) {
+        if (s.shield > 0) {
+          // The shield throws the blob out of the lava, high enough to catch hold of something.
+          s.shield--; s.guard = 1.4; s.at = s.cannon = null; s.y = s.oy = this.goo - 20; s.vy = -1500; s.vx *= 0.3; s.charge = s.air + 1; s.airT = 0;
+          this.onEvent({ type: 'saved', x: s.x, y: s.y, nx: 0, ny: -1, v: 0 });
+        } else {
+          s.dead = true; s.at = s.cannon = null;
+          this.onEvent({ type: 'die', x: s.x, y: s.y, nx: 0, ny: -1, v: 0 });
+        }
+      }
+      this.powerUpdate(g);
+      for (const q of this.marks) if (!q.done && !s.dead && this.metres >= q.m.m) {
+        q.done = this.time; const c = q.m.own ? 0xffd257 : q.m.c, y = q.l.l.y;
+        this.fx.ring(s.x, y, 260, c, 0.7); this.fx.burst(s.x, y, q.m.own ? 60 : 26, c, 760); sound.play(q.m.own ? 'win' : 'star', 1); haptic('success');
+        if (q.m.own) this.cam.shake = 10;
+        this.hooks.passed(q.m);
       }
       if (Math.abs(s.x) > 540 && !s.at) { s.x = clamp(s.x, -540, 540); if (s.vx * s.x > 0) s.vx *= -0.65; }
     } else if (this.mode === 'free') {
@@ -583,6 +626,28 @@ export class Game {
         if (d < best) { best = d; c.on = true; c.d = d; c.a = Math.atan2(p.y - s.y, p.x - s.x); }
       }
     }
+  }
+
+  private takePower(id: PowerId) {
+    const s = this.sim, q = POWERS.find((w) => w.id === id)!;
+    if (id === 'shield') s.shield = Math.min(2, s.shield + 1);
+    else if (id === 'freeze') { this.lava!.frozen = 9; this.lava!.warn = this.lava!.rage = 0; sound.play('freeze'); }
+    else if (id === 'boost') { s.boost = 1.25; this.cam.shake = 14; sound.play('fire'); }
+    else this.until[id] = this.metres + q.span;
+    this.hooks.toast(q.ru, q.en); this.hooks.hud();
+  }
+  private powerUpdate(g: number) {
+    const s = this.sim, on = (id: PowerId) => (this.until[id] ?? 0) > this.metres, now: { id: PowerId; left: number }[] = [];
+    s.air = (this.twist === 2 ? 2 : 1) + (on('wings') ? 1 : 0);
+    if (s.shield) now.push({ id: 'shield', left: s.shield });
+    if (this.lava!.frozen > 0) now.push({ id: 'freeze', left: Math.ceil(this.lava!.frozen) });
+    for (const id of ['wings', 'magnet', 'double'] as const) if (on(id)) now.push({ id, left: this.until[id]! - this.metres });
+    if (now.length !== this.powers.length || now.some((q, i) => q.id !== this.powers[i].id || q.left !== this.powers[i].left)) { this.powers = now; this.hooks.hud(); }
+    if (on('magnet') && !s.dead) for (const p of s.picks) if (p.kind === 'gem' && !p.off) {
+      const dx = s.x - p.x, dy = s.y - p.y, d = Math.hypot(dx, dy);
+      if (d < 380 && d > 1) { const v = Math.min(d, (500 + (380 - d) * 3) * g); p.x += (dx / d) * v; p.y += (dy / d) * v; }
+    }
+    if (s.boost > 0) for (let i = 0; i < 3; i++) { this.fx.spark(s.x + (Math.random() - 0.5) * 30, s.y + 30, (Math.random() - 0.5) * 260, 500 + Math.random() * 300, Math.random() < 0.5 ? 0xffb03a : 0xff5a2a, 40); if (!i) this.fx.smoke(s.x, s.y + 40, 0, 160, 0xd8c8c0, 26); }
   }
 
   /** The title screen hero hops around on its own. */
@@ -613,7 +678,13 @@ export class Game {
       case 'launch': this.blob.kick(e.nx, e.ny, -220); fx.splash(e.x - e.nx * 16, e.y - e.ny * 16, -e.nx, -e.ny, 200 + e.v * 0.32, 12, a, 0.9); play('launch', e.v / 1180); if (!quiet) haptic('soft'); break;
       case 'air': this.blob.kick(e.nx, e.ny, -260); fx.ring(e.x, e.y, 90, 0x7df6ff, 0.35); fx.splash(e.x, e.y, -e.nx, -e.ny, 520, 14, a, 0.8); play('air'); haptic('medium'); break;
       case 'bounce': this.blob.kick(e.nx, e.ny, 420); fx.ring(e.x, e.y, 90, 0xff8ac6, 0.4); fx.splash(e.x, e.y, e.nx, e.ny, 420, 10, a); if (e.body) e.body.tm = 0.5; play('bounce'); haptic('rigid'); break;
-      case 'gem': fx.burst(e.x, e.y, 14, 0xffc933); fx.ring(e.x, e.y, 60, 0xffe07a, 0.35); save.stat.gems++; if (this.mode === 'free') save.drops++; play('gem'); haptic('light'); this.hooks.hud(); break;
+      case 'gem': fx.burst(e.x, e.y, 14, 0xffc933); fx.ring(e.x, e.y, 60, 0xffe07a, 0.35); save.stat.gems++; if (this.mode === 'climb' && (this.twist === 1 || (this.until.double ?? 0) > this.metres)) this.sim.gems++; if (this.mode === 'free') save.drops++; play('gem'); haptic('light'); this.hooks.hud(); break;
+      case 'power': {
+        const q = POWERS[e.id ?? 0];
+        fx.ring(e.x, e.y, 240, q.c, 0.7); fx.burst(e.x, e.y, 40, q.c, 700); this.cam.shake = 8; play('orb'); play('reveal', 1); haptic('success'); this.takePower(q.id);
+        break;
+      }
+      case 'saved': this.blob.kick(0, -1, 520); fx.ring(e.x, e.y, 220, 0x5ce1ff, 0.6); fx.burst(e.x, e.y, 36, 0x9beaff, 800); this.cam.shake = 16; play('boom'); play('air'); haptic('heavy'); this.hooks.hud(); break;
       case 'orb': fx.ring(e.x, e.y, 110, 0x7df6ff); fx.burst(e.x, e.y, 14, 0x3fe0ff); play('orb'); haptic('soft'); break;
       case 'crystal': {
         fx.burst(e.x, e.y, 46, 0xff6bf0, 720); fx.ring(e.x, e.y, 260, 0xff9bff, 0.8); this.cam.shake = 12; play('crystal'); haptic('success');
@@ -693,7 +764,7 @@ export class Game {
       gl.sprite('glow', w.x, w.y, w.r * 2.3, w.r * 2.3, 0, rgba(pal.glow, 0.16, true));
       for (let i = 0; i < 3; i++) { const q = 1 - ((t * 0.28 + i / 3) % 1), d = w.r * 2 * (0.35 + q * 0.65); gl.sprite('ring', w.x, w.y, d, d, 0, rgba(pal.accent, 0.2 * Math.sin(q * Math.PI), true)); }
     }
-    for (const w of s.winds) if (seen(w.x, w.y, Math.hypot(w.w, w.h) / 2)) {
+    for (const w of s.winds) if (!w.still && seen(w.x, w.y, Math.hypot(w.w, w.h) / 2)) {
       const a = Math.atan2(w.fy, w.fx), up = Math.abs(w.fy) > Math.abs(w.fx), L = up ? w.h : w.w, W = up ? w.w : w.h;
       for (let i = 0; i < 26; i++) {
         const h = hash2(i, 7), f = ((t * (0.35 + (h % 100) / 200) + (h % 977) / 977) % 1), o = ((h >>> 8) % 1000) / 1000 - 0.5, d = (f - 0.5) * L;
@@ -704,6 +775,10 @@ export class Game {
     for (const l of this.labels) if (seen(l.l.x, l.l.y, l.w)) gl.image(l.tex, l.l.x, l.l.y + Math.sin(t * 1.3) * 5, l.w, l.h, l.l.rot + Math.sin(t * 0.9) * 0.012, rgba(mixHex(pal.glow, 0x6fe3ff, 0.6), 0.92));
     for (const h of this.hints) gl.sprite('arrow', h.x + Math.cos(h.a) * Math.sin(t * 3) * 8, h.y + Math.sin(h.a) * Math.sin(t * 3) * 8, 110, 44, h.a, rgba(0xd9f3f5, 0.3));
 
+    // Saws turn behind the blocks: one that is sunk into the ground sticks out of a slot.
+    for (const h of s.hazards) if (h.kind === 'saw' && seen(h.x, h.y, 90)) {
+      if (h.move) gl.line(h.hx, h.hy, h.hx + h.move.dx, h.hy + h.move.dy, 5, rgba(0xffffff, 0.1)); gl.sprite('glow', h.x, h.y, h.r * 3.4, h.r * 3.4, 0, rgba(0xff4a4a, 0.18, true)); gl.sprite('saw', h.x, h.y, h.r * 2.16, h.r * 2.16, h.a);
+    }
     // Terrain in passes, so neighbouring halos never darken a rim.
     const solid: { b: Body; m: Mesh; x: number; y: number; c: number; s: number }[] = [];
     for (const b of s.bodies) {
@@ -750,12 +825,12 @@ export class Game {
       const bob = Math.sin(t * 2.2 + p.id * 1.3) * 6;
       if (p.kind === 'orb') { const pop = p.off ? 0.25 : 1; gl.sprite('glow', p.x, p.y + bob, 170 * pop, 170 * pop, 0, rgba(0x3fe0ff, 0.35, true)); gl.sprite('orb', p.x, p.y + bob, 76 * pop, 76 * pop, 0, rgba(0xffffff, p.off ? 0.35 : 1)); }
       else if (!p.off && p.kind === 'gem') { gl.sprite('glow', p.x, p.y + bob, 104, 104, 0, rgba(0xffc933, 0.3, true)); const sq = 1 + Math.sin(t * 4 + p.id) * 0.05; gl.sprite('gem', p.x, p.y + bob, 33 * sq, 48 / sq, Math.sin(t * 1.5 + p.id) * 0.16); }
+      else if (p.kind === 'power') { if (!p.off) this.drawPower(p.x, p.y + bob, POWERS[p.power ?? 0], t); }
       else if (!p.off) { gl.sprite('glow', p.x, p.y + bob, 330, 330, 0, rgba(0xff6bf0, 0.4 + 0.1 * Math.sin(t * 3), true)); gl.sprite('crystal', p.x, p.y + bob, 62, 126, Math.sin(t) * 0.08); }
     }
     for (const h of s.hazards) {
-      if (h.body?.off || !seen(h.x, h.y, 90)) continue;
-      if (h.kind === 'saw') { if (h.move) gl.line(h.hx, h.hy, h.hx + h.move.dx, h.hy + h.move.dy, 5, rgba(0xffffff, 0.1)); gl.sprite('glow', h.x, h.y, h.r * 3.4, h.r * 3.4, 0, rgba(0xff4a4a, 0.18, true)); gl.sprite('saw', h.x, h.y, h.r * 2.16, h.r * 2.16, h.a); }
-      else { const wob = Math.sin(t * 13 + h.ph * 9) * 0.1, up = 12; gl.sprite('crawler', h.x + Math.sin(h.a) * up, h.y - Math.cos(h.a) * up, 66 * (h.speed < 0 ? -1 : 1), 62, h.a + wob); }
+      if (h.kind === 'saw' || h.body?.off || !seen(h.x, h.y, 90)) continue;
+      const wob = Math.sin(t * 13 + h.ph * 9) * 0.1, up = 12; gl.sprite('crawler', h.x + Math.sin(h.a) * up, h.y - Math.cos(h.a) * up, 66 * (h.speed < 0 ? -1 : 1), 62, h.a + wob);
     }
 
     const [ca] = this.color();
@@ -768,9 +843,15 @@ export class Game {
       const d = this.duel!;
       [d.f[d.side], d.f[1 - d.side]].forEach((f, i) => { if (f.safe > 0 && !f.dead) { const b = i ? rv.blob : this.blob; gl.sprite('ring', b.x, b.y, 84, 84, 0, rgba(0xffffff, Math.min(0.55, f.safe / 90))); } });
     }
+    if (this.marks.length) this.drawMarks(seen, vr, cx, t);
     this.fx.drawTrail(gl, ca, R * (this.intro ? 1.5 : 0.8), 0, this.trail());
     if (this.aim && this.av.p > 0 && s.canLaunch() && !s.cannon) this.drawAim(ca);
     this.blob.draw(gl, this.skin(), this.hat(), s.charge > 0 && !s.at && !s.cannon);
+    if (this.mode === 'climb' && !s.dead) {
+      const { x, y } = this.blob;
+      if (s.guard > 0) gl.sprite('ring', x, y, 92, 92, 0, rgba(0xffffff, 0.35 + 0.35 * Math.sin(t * 30)));
+      for (let i = 0; i < s.shield; i++) { const d = 88 + i * 16 + Math.sin(t * 3 + i) * 4; gl.sprite('glow', x, y, d * 1.7, d * 1.7, 0, rgba(0x5ce1ff, 0.22, true)); gl.sprite('ring', x, y, d, d, 0, rgba(0x9beaff, 0.85)); }
+    }
     this.fx.draw(gl);
     if (this.goo < 1e8) this.drawGoo(cx, cy, vr, t);
     if (!this.intro) this.overlay(s, cx, cy, zoom);
@@ -838,20 +919,45 @@ export class Game {
     gl.sprite('head', this.blob.x + v.x * d, this.blob.y + v.y * d, 24 + v.p * 12, 24 + v.p * 12, a, rgba(v.p >= 1 ? 0xffe07a : 0xffffff, 0.95));
   }
 
+  private drawPower(x: number, y: number, q: (typeof POWERS)[number], t: number) {
+    const gl = this.gl, k = 1 + Math.sin(t * 3 + x) * 0.05;
+    gl.sprite('glow', x, y, 250, 250, 0, rgba(q.c, 0.42, true));
+    gl.sprite('dot', x, y, 88 * k, 88 * k, 0, rgba(0x10263a, 0.72));
+    gl.image((this.icons[POWERS.indexOf(q)] ??= gl.texture(powerIcon(q.id, 128))), x, y, 62, 62, Math.sin(t * 2 + x) * 0.1, rgba(0xffffff));
+    gl.sprite('ring', x, y, 98 * k, 98 * k, 0, rgba(mixHex(q.c, 0xffffff, 0.25)));
+  }
+  private drawMarks(seen: (x: number, y: number, r: number) => boolean, vr: number, cx: number, t: number) {
+    const gl = this.gl;
+    for (const { l, m, done } of this.marks) {
+      const y = l.l.y, age = done ? this.time - done : 0;
+      if (age > 1.6 || !seen(cx, y, 60)) continue;
+      const c = m.own ? 0xffd257 : mixHex(m.c, 0xffffff, 0.25), a = done ? 1 - age / 1.6 : 0.8, x0 = cx - vr, n = Math.ceil((vr * 2) / 44), off = (t * 26) % 44;
+      for (let i = 0; i < n; i++) { const x = x0 + i * 44 + off - (x0 % 44); gl.line(x, y, x + 24, y, m.own ? 6 : 4, rgba(c, a * 0.75)); }
+      const s = 1 + (done ? Math.min(0.3, age) : 0);
+      // Below the line when the name of a zone hangs right above it.
+      const up = -y % (ZONE * METRE), low = -y > 3000 && up > 300 && up < 425;
+      gl.image(l.tex, cx, y + (low ? 30 : -26), l.w * s, l.h * s, 0, rgba(c, a));
+    }
+  }
+
   private drawGoo(cx: number, cy: number, vr: number, t: number) {
     const gl = this.gl, y = this.goo, x0 = cx - vr - 60, x1 = cx + vr + 60, bottom = cy + vr + 80;
     if (y > bottom) return;
-    const surf = (x: number, k: number) => y + Math.sin(x * 0.011 + t * 1.9 + k) * 11 + Math.sin(x * 0.027 - t * 2.7 + k * 2) * 6 + k * 14;
+    const v = this.lava, ice = v && v.frozen > 0, hot = v ? (v.rage > 0 ? 1 : v.warn > 0 ? 0.5 + 0.5 * Math.sin(t * 22) : 0) : 0, wave = ice ? 0.35 : 1 + hot * 1.3;
+    if (ice) t = Math.floor(t * 0) + (v.frozen < 1.6 ? Math.sin(t * 50) * 0.03 : 0);
+    const surf = (x: number, k: number) => y + (Math.sin(x * 0.011 + t * 1.9 + k) * 11 + Math.sin(x * 0.027 - t * 2.7 + k * 2) * 6) * wave + k * 14;
+    const warm = (a: number, b: number, c: number) => (ice ? c : mixHex(a, b, hot));
     const n = 48, w = (x1 - x0) / n;
-    for (const [k, top, bot, a] of [[-1.3, 0xff6fb0, 0xc02a8c, 0.45], [0, 0xff4d8f, 0x5a1466, 0.96]] as const)
+    if (hot > 0) gl.quad(x0, y - 190, x1, y - 190, x1, y + 20, x0, y + 20, rgba(0xff7a2a, 0), rgba(0xff7a2a, 0), rgba(0xff7a2a, 0.5 * hot), rgba(0xff7a2a, 0.5 * hot));
+    for (const [k, top, bot, a] of [[-1.3, warm(0xff6fb0, 0xffb03a, 0xd9f6ff), warm(0xc02a8c, 0xe0301a, 0x6fc4e8), 0.45], [0, warm(0xff4d8f, 0xff5a1f, 0x8fdcf7), warm(0x5a1466, 0x8a1020, 0x1f5f92), 0.96]] as const)
       for (let i = 0; i < n; i++) {
         const a0 = x0 + i * w, a1 = a0 + w, y0 = surf(a0, k), y1 = surf(a1, k), b = Math.max(bottom, y + 40);
         const deep = rgba(mixHex(top, bot, 1), a), mid = rgba(top, a);
         gl.quad(a0, y0, a1, y1, a1, y1 + 260, a0, y0 + 260, mid, mid, deep, deep);
         if (b > y + 250) gl.quad(a0, y0 + 260, a1, y1 + 260, a1, b + 260, a0, b + 260, deep);
-        if (k === 0) gl.quad(a0, y0, a1, y1, a1, y1 + 7, a0, y0 + 7, rgba(0xffc4dd));
+        if (k === 0) gl.quad(a0, y0, a1, y1, a1, y1 + 7, a0, y0 + 7, rgba(warm(0xffc4dd, 0xfff0a0, 0xffffff)));
       }
-    for (let i = 0; i < 16; i++) { const h = hash2(i, 5), f = (t * (0.2 + (h % 50) / 160) + (h % 97) / 97) % 1, x = x0 + ((h % 1009) / 1009) * (x1 - x0), d = 8 + (h % 17); gl.sprite('dot', x, y + 230 * (1 - f) + 16, d * f, d * f, 0, rgba(0xffa9d0, 0.7)); }
+    for (let i = 0; i < 16; i++) { const h = hash2(i, 5), f = (t * (0.2 + (h % 50) / 160) + (h % 97) / 97) % 1, x = x0 + ((h % 1009) / 1009) * (x1 - x0), d = 8 + (h % 17); gl.sprite('dot', x, y + 230 * (1 - f) + 16, d * f, d * f, 0, rgba(warm(0xffa9d0, 0xffd257, 0xe8fbff), 0.7)); }
   }
 
   /** Screen-space extras: pointer to the goal and the finger guide. */
@@ -870,6 +976,12 @@ export class Game {
         gl.sprite('dot', X, Y, 38 * u * p, 38 * u * p, 0, rgba(0x0b1c26, 0.6));
         gl.sprite('head', X + Math.cos(a) * 2 * u, Y + Math.sin(a) * 2 * u, 18 * u, 18 * u, a, rgba(hex));
       }
+    }
+    const v = this.lava;
+    if (v && !s.dead) {
+      // The lava is still out of sight: the lower edge tells how close it is and when it erupts.
+      const gap = (this.goo - cy) * zoom - gl.h / 2, k = v.frozen > 0 ? 0 : v.warn > 0 || v.rage > 0 ? 0.55 + 0.3 * Math.sin(this.time * 14) : clamp(1 - gap / (260 * zoom), 0, 1) * 0.4;
+      if (gap > -20 && k > 0) { const h = gl.h / 2, w = gl.w / 2, H = 120 * u * (0.6 + k), c = v.rage > 0 || v.warn > 0 ? 0xff6a1f : 0xff4d8f; gl.quad(-w + w, h * 2 - H, w * 2, h * 2 - H, w * 2, h * 2, 0, h * 2, rgba(c, 0), rgba(c, 0), rgba(c, k), rgba(c, k)); }
     }
     if (this.ink > 0) {
       const m = Math.min(gl.w, gl.h), al = clamp(this.ink / 1.2, 0, 1);

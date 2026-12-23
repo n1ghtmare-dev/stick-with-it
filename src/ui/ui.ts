@@ -2,7 +2,8 @@
 import { sound } from '../audio/audio.ts';
 import { art } from '../core/pack.ts';
 import { INK_COST } from '../game/game.ts';
-import type { Game } from '../game/game.ts';
+import type { Game, Mark } from '../game/game.ts';
+import { TWISTS } from '../game/tower.ts';
 import { closeRun, loadBoard, loadProfile, openRun } from '../net/board.ts';
 import { Link } from '../net/link.ts';
 import { PROTOCOL } from '../net/protocol.ts';
@@ -24,6 +25,7 @@ import { ChestShow, chestHtml } from './chest.ts';
 import { EMOS, EMO_SOUND, emoAt, setLeft, setOf } from './emotes.ts';
 import { act, face } from './face.ts';
 import { Party } from './party.ts';
+import { powerSvg } from './power.ts';
 import { ExitShow, GiftShow, exitHtml, giftHtml } from './shows.ts';
 
 const I = {
@@ -142,6 +144,7 @@ export class UI {
       win: (gems, launches, ms) => this.win(gems, launches, ms),
       climbEnd: (m, gems) => this.climbEnd(m, gems),
       toast: (ru, en) => this.toast(this.t(ru, en)),
+      passed: (m) => { const h = document.getElementById('hm'); if (m.own && h) { h.classList.add('gold'); this.toast(this.t('Новый рекорд!', 'New best!'), STAR); } },
       crystal: (n) => { this.toast(`${this.t('Кристалл', 'Crystal')} №${n}  +25`, CRYSTAL); this.achievements(); },
     };
     game.hooks.net = (m, now) => this.tell(m, now);
@@ -485,13 +488,30 @@ export class UI {
   }
   private climbMenu() {
     const back = () => this.menu(false), best = save.daily[0] === today() ? save.daily[1] : 0;
-    this.show(`<div class="panel"><h2>${this.t('Подъём', 'Climb')}</h2><p>${this.t('Снизу поднимается липкая жижа. В полёте можно оттолкнуться ещё раз.', 'Sticky goo is rising. You can launch once more in mid-air.')}</p>
+    this.show(`<div class="panel"><h2>${this.t('Подъём', 'Climb')}</h2><p>${this.t('Снизу лава. Каждые 100 м новая зона.', 'Lava is rising. A new zone every 100 m.')}</p>
       <button class="btn blue" data-a="run">${I.up}<span>${this.t('Новый забег', 'New run')}<small>${this.t('рекорд', 'best')} ${save.climb} ${this.t('м', 'm')}</small></span></button>
-      <button class="btn" data-a="day">${I.cup}<span>${this.t('Трасса дня', 'Daily route')}<small>${this.t('одна на всех, сегодня', 'same for everyone, today')} ${best} ${this.t('м', 'm')}</small></span></button>
+      <button class="btn" data-a="day">${I.cup}<span>${this.t('Трасса дня', 'Daily route')}<small>${this.t(TWISTS[today() % TWISTS.length].ru, TWISTS[today() % TWISTS.length].en)}${best ? ` · ${best} ${this.t('м', 'm')}` : ''}</small></span></button>
       <button class="btn teal" data-a="top">${I.top}${this.t('Таблица лидеров', 'Leaderboard')}</button>
       <button class="btn teal" data-a="back">${this.t('Назад', 'Back')}</button></div>`, 'shade center', { top: () => this.board('day'), run: () => this.climb(false), day: () => this.climb(true), back }, back);
   }
-  private climb(daily: boolean) { this.daily = daily; this.day = today(); this.run = openRun(daily ? this.day : 0); this.g.playClimb(daily, this.day); guardClose(true); this.hudScreen(); }
+  private climb(daily: boolean) { this.daily = daily; this.day = today(); this.run = openRun(daily ? this.day : 0); this.g.playClimb(daily, this.day); guardClose(true); this.hudScreen(); this.goals(daily); }
+  private marks: Mark[] = [];
+  /** Lines in the tower: friends, the nearest players above the own best and the leader. */
+  private goals(daily: boolean) {
+    const mine = daily ? (save.daily[0] === this.day ? save.daily[1] : 0) : save.climb, run = this.run;
+    const own: Mark[] = mine > 20 ? [{ m: mine, name: this.t('Твой рекорд', 'Your best'), c: 0xffd257, own: true }] : [];
+    this.marks = own; this.g.setMarks(own);
+    const kind = daily ? 'day' as const : 'climb' as const;
+    void Promise.all([loadBoard(kind, this.day, true), loadBoard(kind, this.day, false)]).then(([fr, all]) => {
+      if (this.run !== run || this.g.mode !== 'climb') return;
+      const rows = [...(fr?.top ?? []), ...(all?.top.filter((r) => r.v > mine).slice(-3) ?? []), ...(all?.top.slice(0, 1) ?? [])], seen = new Set<string>();
+      const list = rows.filter((r) => !r.me && r.v > 20 && r.k && !seen.has(r.k) && seen.add(r.k)).sort((a, b) => a.v - b.v);
+      // Labels of close results would lie on top of each other.
+      const near: Mark[] = [...own];
+      for (const r of list) if (near.length < 14 && near.every((q) => Math.abs(q.m - r.v) >= 3)) near.push({ m: r.v, name: r.name.slice(0, 16), c: SKINS.find((s) => s.id === r.look?.[0])?.a ?? 0x5ce1ff });
+      this.marks = near; this.g.setMarks(near);
+    });
+  }
   /* ───────────── leaderboard ───────────── */
 
   private board(kind: BoardKind, friends = false, scroll = 0) {
@@ -531,12 +551,11 @@ export class UI {
     const [skin, hat, trail] = look ?? ['drop', '', ''], ru = this.lang === 'ru', acts: Record<string, () => void> = { back };
     if (this.g.mode !== 'menu') this.g.playMenu();
     const things = ([['skin', skin], ['hat', hat], ['trail', trail]] as [Shelf, string][]).map(([shelf, id]) => {
-      const w = WARES.find((q) => q.shelf === shelf && q.id === id), own = owns(shelf, id, w?.price ?? 0);
-      acts['t_' + shelf] = () => this.shop(shelf, id);
-      return `<button class="good" data-a="t_${shelf}" ${id || shelf === 'skin' ? '' : 'disabled'} style="--r:${w ? RARITY[w.rarity].c : 'transparent'}">${this.picture(shelf, id)}<span class="nm">${id || shelf === 'skin' ? this.nameOf(keyOf(shelf, id)) : shelf === 'hat' ? this.t('без шапки', 'no hat') : this.t('без следа', 'no trail')}</span><small style="color:${w ? RARITY[w.rarity].c : 'var(--dim)'}">${w ? this.t(RARITY[w.rarity].ru, RARITY[w.rarity].en) : this.t('простое', 'plain')}</small>${own && id ? `<i class="own">${I.yes}</i>` : ''}</button>`;
+      const w = WARES.find((q) => q.shelf === shelf && q.id === id);
+      return `<div class="good still" style="--r:${w ? RARITY[w.rarity].c : 'transparent'}">${this.picture(shelf, id)}<span class="nm">${id || shelf === 'skin' ? this.nameOf(keyOf(shelf, id)) : shelf === 'hat' ? this.t('без шапки', 'no hat') : this.t('без следа', 'no trail')}</span><small style="color:${w ? RARITY[w.rarity].c : 'var(--dim)'}">${w ? this.t(RARITY[w.rarity].ru, RARITY[w.rarity].en) : this.t('простое', 'plain')}</small></div>`;
     }).join('');
     this.show(`<div class="bar"><button class="btn teal ico" data-a="back" aria-label="${this.t('Назад', 'Back')}">${I.back}</button><h2>${esc(name)}</h2><span class="chip" id="wc" hidden></span></div><div class="window"><div class="tag" id="wt" hidden></div></div>
-      <div class="sheet who-is"><div class="scroll"><div id="wr" class="ghost meter"></div><div id="ws" class="facts4">${'<span class="ghost"></span>'.repeat(4)}</div><h3 class="row">${this.t('На капле', 'Wearing')}<small>${this.t('нажми, чтобы примерить', 'tap to try on')}</small></h3><div class="deals">${things}</div></div><div class="buy" id="wb"><span class="ghost"></span></div></div>`, 'stage', acts, back);
+      <div class="sheet who-is"><div class="scroll"><div id="wr" class="ghost meter"></div><div id="ws" class="facts4">${'<span class="ghost"></span>'.repeat(4)}</div><h3>${this.t('На капле', 'Wearing')}</h3><div class="deals">${things}</div></div><div class="buy" id="wb"><span class="ghost"></span></div></div>`, 'stage', acts, back);
     this.view = 'who';
     const spot = () => { const q = this.screen.querySelector('.window')!.getBoundingClientRect(); return { x: q.left + q.width / 2, y: q.top + q.height * 0.64 }; }, { x, y } = spot(), best = Math.max(...([['skin', skin], ['hat', hat], ['trail', trail]] as const).map(([s, id]) => WARES.find((w) => w.shelf === s && w.id === id)?.rarity ?? 0));
     this.g.stage = { skin, hat, trail, x: x / innerWidth, y: y / innerHeight };
@@ -1074,7 +1093,7 @@ export class UI {
   private hudScreen() {
     const m = this.g.mode, teach = m === 'level' && this.g.level === 0 && !save.lv[0];
     this.show(`<div class="hud"><button class="btn teal ico" data-a="pause" aria-label="${this.t('Пауза', 'Pause')}">${I.pause}</button>${m === 'level' ? `<button class="btn teal ico" data-a="again" aria-label="${this.t('Заново', 'Restart')}">${I.again}</button>` : ''}<span class="grow"></span><span class="chip" id="h1"></span><span class="chip" id="h2"></span></div>
-      ${m === 'climb' ? `<div class="metres" style="top:calc(var(--top) + 66px)"><span id="hm">0</span><small>${this.daily ? this.t('трасса дня', 'daily route') : ''}</small></div>` : ''}
+      ${m === 'climb' ? `<div class="metres" style="top:calc(var(--top) + 66px)"><span id="hm">0</span><small>${this.daily ? this.t(TWISTS[this.day % TWISTS.length].ru, TWISTS[this.day % TWISTS.length].en) : ''}</small><div class="powers" id="pw"></div></div>` : ''}
       ${m === 'level' ? `<div class="opening"><small>${this.t('Уровень', 'Level')} ${this.g.level + 1}</small><b>${this.t(LEVELS[this.g.level].ru, LEVELS[this.g.level].en)}</b></div><p class="tapnote"></p>` : ''}
       ${teach ? `<div class="teach" id="teach"><i class="hand"></i>${this.t('Потяни назад и отпусти', 'Pull back and let go')}</div>` : ''}
       <button class="btn teal skip" id="skip" data-a="skip" hidden style="display:none">${this.t('Пропустить уровень', 'Skip level')}</button>`, 'clear hudscreen', {
@@ -1103,7 +1122,12 @@ export class UI {
     h2.style.display = b ? '' : 'none';
     this.last = [a, b];
     const m = document.getElementById('hm');
-    if (m) m.textContent = String(g.metres);
+    if (m) {
+      m.textContent = String(g.metres);
+      const w = document.getElementById('pw')!, key = g.powers.map((q) => q.id).join();
+      if (w.dataset.k !== key) { w.dataset.k = key; w.innerHTML = g.powers.map((q) => `<span class="${q.id}">${powerSvg(q.id)}<b></b></span>`).join(''); }
+      g.powers.forEach((q, i) => { w.children[i].lastElementChild!.textContent = q.id === 'shield' ? (q.left > 1 ? '×2' : '') : String(q.left); });
+    }
     if (s.launches > 0) { const t = document.getElementById('teach'); if (t) t.style.opacity = '0'; }
     const skip = document.getElementById('skip')!;
     if (g.mode === 'level' && g.deaths >= 10 && !save.lv[g.level] && g.level < LEVELS.length - 1) { skip.hidden = false; skip.style.display = ''; }
@@ -1150,9 +1174,10 @@ export class UI {
     return { best, reward };
   }
   private climbEnd(m: number, gems: number) {
-    const { best, reward } = this.bankClimb(m, gems);
+    const { best, reward } = this.bankClimb(m, gems), next = this.marks.filter((q) => !q.own && q.m > m).sort((a, b) => a.m - b.m)[0];
     this.show(`<div class="panel split"><h2>${best ? `<span class="new">${this.t('Новый рекорд!', 'New best!')}</span>` : this.t('Чвак.', 'Splat.')}</h2><div class="huge">${m} ${this.t('м', 'm')}</div>
       <div class="facts"><span class="chip">${GEM}+${reward}</span><span class="chip">&nbsp;${this.t('рекорд', 'best')} ${save.climb} ${this.t('м', 'm')}</span><button class="chip go" id="rank" data-a="top" hidden></button></div>
+      ${next ? `<p class="aim"><b>${esc(next.name)}</b> ${this.t('впереди на', 'is ahead by')} <b>${next.m - m} ${this.t('м', 'm')}</b></p>` : ''}
       <button class="btn blue big" data-a="again">${I.again}${this.t('Ещё раз', 'Again')}</button>
       ${best ? this.storyButton() : ''}
       <div class="pair"><button class="btn" data-a="share">${I.send}${this.t('Вызов другу', 'Challenge')}</button><button class="btn teal" data-a="home">${I.home}${this.t('В меню', 'Menu')}</button></div></div>`, 'shade center', {

@@ -3,6 +3,7 @@ import { METRE } from '../net/protocol.ts';
 import { TAU, clamp, hash2, noise2, rng } from '../core/math.ts';
 import type { Rng } from '../core/math.ts';
 import { Builder, ICE, SPIKE } from './builder.ts';
+import { CLIMB_CHUNK, Plot } from './plot.ts';
 import type { Sim } from './sim.ts';
 
 export const CHUNK = 1560;
@@ -65,35 +66,34 @@ export function freeChunk(cx: number, cy: number, taken: Set<string>): Builder {
 
 /** 30 world units are one metre of climb. */
 export { METRE };
-export const CLIMB_CHUNK = 1500;
+export { CLIMB_CHUNK };
 export const climbBiome = (chunk: number) => Math.floor(chunk / 2.5) % 5;
 
+/** Tower of the duels: a mix of everything that both phones can rewind. */
 export function climbChunk(i: number, seed: number): Builder {
-  const s = hash2(i, seed, 77), r = rng(s), b = new Builder(climbBiome(i), s & 0xffffff);
-  const hard = clamp(i / 14, 0, 1), bio = b.biome;
-  if (i === 0) { b.isle(0, 110, 520, 220); b.label(0, -330, 'Выше!', 'Climb!', 96); }
-  let y = -i * CLIMB_CHUNK - (i === 0 ? 190 : 40), side = r() < 0.5 ? -1 : 1;
-  const end = -(i + 1) * CLIMB_CHUNK;
-  while (y > end + 60) {
-    const x = side * (90 + r() * 230), k = r(), safe = 1 - hard;
+  const s = hash2(i, seed, 77), p = new Plot(i, climbBiome(i), s), { b, r } = p;
+  const hard = clamp(i / 14, 0, 1), bio = b.biome, mat = bio === 2 ? ICE : 0;
+  if (i === 0) { b.isle(0, 110, 520, 220); b.label(0, -330, 'Выше!', 'Climb!', 96); p.y = -240; }
+  while (p.y > p.top + 100) {
+    const side = p.side, x = side * (90 + r() * 230), k = r(), safe = 1 - hard, y = p.y;
     if (k < 0.34 + safe * 0.2) {
-      const h = 90 + r() * 190;
-      const o = b.isle(x, y, 190 + r() * 130, h, { mat: bio === 2 && r() < 0.5 ? ICE : 0, patch: r() < (i ? 0.2 + hard * 0.5 : 0) ? [[side > 0 ? 'r' : 'l', 0, 1, SPIKE], ['b', 0.1, 0.9, SPIKE]] : [] });
-      if (r() < hard * 0.45) b.crawler(o, 70 + hard * 60, r());
-      if (bio === 1 && r() < 0.4) b.mush(x, y - h / 2 + 8, -side * 8);
-    } else if (k < 0.62) b.crumble(x, y, 180);
-    else if (k < 0.72) b.wall(x, y, 80, 300, { mat: bio === 2 ? ICE : 0 });
-    else if (k < 0.82) b.isle(x, y, 180, 76, { move: { dx: -side * (160 + r() * 160), T: 3.6 - hard } });
-    else if (k < 0.9) (bio === 3 ? b.gear(x, y, 110, 7, side * 0.8) : b.wall(x, y, 290, 62, { spin: side * (0.7 + hard * 0.5) }));
-    else b.barrel(x, y, 0);
-    if (r() < 0.5) b.gem(-x * 0.45, y - 120, -x * 0.65, y - 180);
-    if (r() < 0.16) b.orb(-x * 0.7, y - 60);
-    if (r() < hard * 0.32) b.saw(-x * 0.9, y - 40, 42, { dy: -140, T: 2.6 });
-    if (bio === 3 && r() < hard * 0.4) b.laser(-420, y - 150, 420, y - 150, 2.4, 0.4, r());
-    y -= 205 + r() * 95 + hard * 40;
-    side = r() < 0.82 ? -side : side;
+      const h = 90 + r() * 130, spiky = r() < (i ? 0.2 + hard * 0.5 : 0);
+      const o = p.fit(y, (v) => b.isle(x, v, 190 + r() * 130, h, { mat: bio === 2 && r() < 0.5 ? ICE : 0, patch: spiky ? [[side > 0 ? 'r' : 'l', 0, 1, SPIKE], ['b', 0.1, 0.9, SPIKE]] : [] }));
+      if (o && r() < hard * 0.45) b.crawler(o, 70 + hard * 60, r());
+      if (o && bio === 1 && r() < 0.4) p.grow(b.mush(o.x, o.y - h / 2 + 8, -side * 8));
+    } else if (k < 0.62) p.fit(y, (v) => b.crumble(x, v, 180));
+    else if (k < 0.72) p.fit(y, (v) => b.wall(x, v, 80, 270, { mat }));
+    else if (k < 0.82) p.fit(y, (v) => b.isle(x, v, 180, 76, { move: { dx: -side * (160 + r() * 160), T: 3.6 - hard } }));
+    else if (k < 0.9) p.fit(y, (v) => (bio === 3 ? b.gear(x, v, 110, 7, side * 0.8) : b.wall(x, v, 250, 62, { spin: side * (0.7 + hard * 0.5) })));
+    else p.fit(y, (v) => b.barrel(x, v, 0));
+    if (r() < 0.5) p.gem(-x * 0.45, y - 120, -x * 0.65, y - 180);
+    if (r() < 0.16) p.orb(-x * 0.7, y - 60);
+    if (r() < hard * 0.32) p.saw(-x * 0.9, y - 40, 42, { dy: -140, T: 2.6 });
+    if (bio === 3 && r() < hard * 0.4) p.laser(y - 150, 2.4, 0.4, 420);
+    p.y -= 205 + r() * 95 + hard * 40;
+    if (r() < 0.82) p.flip();
   }
-  return b;
+  return p.done();
 }
 
 /** Streams chunks in and out of one live simulation. */
@@ -114,7 +114,7 @@ export class Streamer {
       if (!want.has(k) && !b.sim.bodies.includes(s.at!)) { this.live.delete(k); this.onDrop(b); changed = true; }
     for (const k of keys) if (!this.live.has(k)) { this.live.set(k, this.make(k)); changed = true; }
     if (!changed) return;
-    for (const f of ['bodies', 'hazards', 'lasers', 'picks', 'wells'] as const) {
+    for (const f of ['bodies', 'hazards', 'lasers', 'picks', 'wells', 'winds', 'cannons'] as const) {
       const all: unknown[] = [];
       for (const b of this.live.values()) all.push(...b.sim[f]);
       (s[f] as unknown[]) = all;

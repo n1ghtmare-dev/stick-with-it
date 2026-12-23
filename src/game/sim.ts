@@ -43,13 +43,14 @@ export interface Body {
 
 export interface Hazard { kind: 'saw' | 'crawler'; x: number; y: number; r: number; hx: number; hy: number; move?: Move; body?: Body; speed: number; ph: number; a: number }
 export interface Laser { x1: number; y1: number; x2: number; y2: number; T: number; on: number; ph: number }
-export interface Pick { kind: 'gem' | 'orb' | 'crystal'; x: number; y: number; r: number; off: boolean; tm: number; id: number }
+export interface Pick { kind: 'gem' | 'orb' | 'crystal' | 'power'; x: number; y: number; r: number; off: boolean; tm: number; id: number; power?: number }
 export interface Cannon { x: number; y: number; a0: number; sweep: number; T: number; a: number; cd: number }
 export interface Portal { x: number; y: number; to: number }
 export interface Well { x: number; y: number; r: number; g: number }
-export interface Wind { x: number; y: number; w: number; h: number; fx: number; fy: number }
+/** `still`: weaker gravity rather than a draught, nothing to see. */
+export interface Wind { x: number; y: number; w: number; h: number; fx: number; fy: number; still?: boolean }
 
-export type EventType = 'stick' | 'launch' | 'air' | 'bounce' | 'gem' | 'orb' | 'crystal' | 'die' | 'win' | 'portal' | 'cannon' | 'fire' | 'ignite' | 'boom' | 'crack' | 'crumble' | 'clash' | 'bump' | 'ink';
+export type EventType = 'stick' | 'launch' | 'air' | 'bounce' | 'gem' | 'orb' | 'crystal' | 'die' | 'win' | 'portal' | 'cannon' | 'fire' | 'ignite' | 'boom' | 'crack' | 'crumble' | 'clash' | 'bump' | 'ink' | 'power' | 'saved';
 export interface SimEvent { type: EventType; x: number; y: number; nx: number; ny: number; v: number; body?: Body; id?: number }
 
 const PLAYER_KEYS = ['x', 'y', 'vx', 'vy', 'lx', 'ly', 'nx', 'ny', 'slide', 'charge', 'lock', 'launches', 'pcd', 'stuckT', 'airT'] as const;
@@ -150,6 +151,8 @@ export class Sim {
   gems = 0;
   events: SimEvent[] = [];
   silent = false;
+  /** Climb powers: hits to survive, seconds of being untouchable, seconds of rocket flight. */
+  shield = 0; guard = 0; boost = 0;
   /** Nothing kills any more: the round is decided. */
   immune = false;
   /** Everyone a returning platform must not trap; defaults to the only player. */
@@ -280,7 +283,14 @@ export class Sim {
   }
 
   private die(nx = 0, ny = -1) {
-    if (this.dead || this.won || this.immune) return;
+    if (this.dead || this.won || this.immune || this.guard > 0 || this.boost > 0) return;
+    if (this.shield > 0) {
+      this.shield--; this.guard = 1.2;
+      this.at = this.cannon = this.lastBody = null; this.charge = this.air + 1; this.airT = 0;
+      this.vx = nx * 520; this.vy = Math.min(ny * 520, 0) - 520;
+      this.emit('saved', this.x, this.y, nx, ny);
+      return;
+    }
     this.dead = true; this.at = this.cannon = null;
     this.emit('die', this.x, this.y, nx, ny, hyp(this.vx, this.vy));
   }
@@ -303,7 +313,16 @@ export class Sim {
   /** Handles touching a body; returns true when the flight was interrupted. */
   private touch(b: Body, d: number): boolean {
     const nx = hit.nx, ny = hit.ny, mat = b.mats[hit.e];
-    if (mat === SPIKE) { if (d < R + 8) this.die(nx, ny); return this.dead; }
+    if (mat === SPIKE) {
+      if (d < R + 8) this.die(nx, ny);
+      // Untouchable for a moment: spikes push instead of killing.
+      if (this.guard > 0 && d < R + 8) {
+        const vn = this.vx * nx + this.vy * ny;
+        this.x = hit.cx + nx * (R + 8); this.y = hit.cy + ny * (R + 8);
+        if (vn < 300) { this.vx += nx * (300 - vn); this.vy += ny * (300 - vn); }
+      }
+      return this.dead;
+    }
     if (d >= R) return false;
     this.x = hit.cx + nx * R; this.y = hit.cy + ny * R;
     const rx = this.x - b.x, ry = this.y - b.y;
@@ -349,6 +368,15 @@ export class Sim {
     if (this.dead || this.won) return;
     if (this.lock > 0) this.lock -= dt;
     if (this.pcd > 0) this.pcd -= dt;
+    if (this.guard > 0) this.guard -= dt;
+    if (this.boost > 0) {
+      // Straight up through everything, back to the middle of the tower.
+      this.boost -= dt; this.at = this.cannon = this.lastBody = null; this.charge = 0; this.airT = 0;
+      this.vx = -this.x * 1.4; this.vy = -1500; this.x += this.vx * dt; this.y += this.vy * dt;
+      if (this.boost <= 0) { this.vx = 0; this.vy = -640; this.guard = 0.9; this.charge = this.air + 1; }
+      this.interact();
+      return;
+    }
 
     if (this.cannon) { this.x = this.cannon.x; this.y = this.cannon.y; this.stuckT += dt; }
     else if (this.at) this.ride(dt);
@@ -447,9 +475,10 @@ export class Sim {
         if (this.at || this.cannon || this.charge > this.air) continue;
         this.charge = this.air + 1; p.off = true; p.tm = 2.6;
       } else { p.off = true; if (p.kind === 'gem') this.gems++; }
-      this.emit(p.kind, p.x, p.y, 0, 0, 0, undefined, p.id);
+      if (p.kind === 'power') for (const q of this.picks) if (q.kind === 'power' && q.y === p.y) q.off = true;
+      this.emit(p.kind, p.x, p.y, 0, 0, 0, undefined, p.kind === 'power' ? p.power : p.id);
     }
-    if (!this.at && !this.cannon) {
+    if (!this.at && !this.cannon && this.boost <= 0) {
       for (const c of this.cannons)
         if (c.cd <= 0 && hyp(x - c.x, y - c.y) < 40 + R) {
           this.cannon = c; this.vx = this.vy = 0; this.stuckT = 0; this.charge = 0;

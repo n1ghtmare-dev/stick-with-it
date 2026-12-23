@@ -18,7 +18,7 @@ export interface DuelPacket { t: 'n'; r: number; k: number; a: number; f: number
 
 /** Relayed between the two players as is. */
 export type Relay = DuelPacket | { t: 'emo'; e: number };
-export const PROTOCOL = 3;
+export const PROTOCOL = 4;
 
 export type ClientMsg = Relay
   | { t: 'hi'; v: number; init: string; guest: string; skin: string; hat: string; trail: string; lang: 'ru' | 'en'; room?: string }

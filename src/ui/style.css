@@ -108,7 +108,7 @@ svg .f { fill: currentColor; stroke: none; }
 .tabs button.on { background: var(--teal2); color: #fff; }
 .goods { grid-template-columns: repeat(auto-fill, minmax(94px, 1fr)); gap: 12px; }
 .good { border-radius: var(--r-l); padding: 14px 6px 11px; background: rgba(255, 255, 255, .07); display: grid; justify-items: center; gap: 7px; font-size: 15px; border: 3px solid transparent; transition: transform .16s var(--spring); }
-.good:active { transform: scale(.95); }
+.good:active { transform: scale(.95); } .good.still { transform: none; }
 .good.on { border-color: var(--blue); background: rgba(47, 188, 255, .16); }
 .good .cost { display: flex; align-items: center; gap: 5px; font-size: 16px; min-height: 22px; color: var(--gold); }
 .good .cost.has { color: var(--dim); font-size: 14px; }
@@ -138,6 +138,12 @@ svg .f { fill: currentColor; stroke: none; }
 .hud .btn { pointer-events: auto; }
 .metres { position: absolute; left: 0; right: 0; top: 52px; text-align: center; font-size: 60px; line-height: 1; text-shadow: 0 4px 0 rgba(0, 0, 0, .28); font-variant-numeric: tabular-nums; }
 .metres small { display: block; font-size: 16px; color: var(--dim); margin-top: 4px; }
+.metres .gold { color: var(--gold); }
+.powers { display: flex; justify-content: center; gap: 7px; margin-top: 8px; font-size: 16px; line-height: 1; text-shadow: none; }
+.powers span { display: flex; align-items: center; gap: 5px; height: 32px; padding: 0 10px; border-radius: 16px; background: rgba(6, 22, 29, .72); color: #9beaff; animation: pop .35s backwards; }
+.powers svg { width: 18px; height: 18px; } .powers b:empty { display: none; }
+.powers .wings { color: #d3b5ff; } .powers .magnet { color: #ff96a2; } .powers .double { color: var(--gold); }
+.aim { margin: 0; text-align: center; } .aim b { color: var(--gold); }
 .skip { position: absolute; left: 50%; bottom: calc(var(--bottom) + 22px); translate: -50% 0; pointer-events: auto; white-space: nowrap; font-size: 17px; min-height: 46px; }
 .teach { position: absolute; left: 0; right: 0; bottom: calc(var(--bottom) + 13vh); text-align: center; font-size: 21px; transition: opacity .4s; text-shadow: 0 2px 7px rgba(0, 0, 0, .5); }
 .teach .hand { display: block; width: 46px; height: 46px; margin: 0 auto 32px; border-radius: 50%; border: 4px solid #fff; background: rgba(255, 255, 255, .3); animation: pull 1.9s ease-in-out infinite; }
