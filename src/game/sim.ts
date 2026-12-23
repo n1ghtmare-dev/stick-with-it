@@ -163,6 +163,8 @@ export class Sim {
   x = 0; y = 0; vx = 0; vy = 0;
   ox = 0; oy = 0;
   at: Body | null = null;
+  /** Just came back to life here. */
+  grip = false;
   cannon: Cannon | null = null;
   lastBody: Body | null = null;
   lx = 0; ly = 0;
@@ -174,7 +176,14 @@ export class Sim {
     this.x = this.ox = x; this.y = this.oy = y;
     this.vx = this.vy = this.slide = this.charge = this.lock = this.pcd = this.stuckT = this.airT = 0;
     this.at = this.cannon = this.lastBody = null;
-    this.dead = this.won = false;
+    this.dead = this.won = this.grip = false;
+  }
+
+  /** Puts a resting blob on the surface of a block without any landing; even ice does not let it slip before the first jump. */
+  hold(b: Body, nx: number, ny: number) {
+    const dx = this.x - b.x, dy = this.y - b.y;
+    this.at = b; this.nx = nx; this.ny = ny; this.grip = true;
+    this.lx = dx * b.ca + dy * b.sa; this.ly = -dx * b.sa + dy * b.ca;
   }
 
   private emit(type: EventType, x: number, y: number, nx = 0, ny = 0, v = 0, body?: Body, id?: number) {
@@ -299,7 +308,7 @@ export class Sim {
     const dx = this.x - b.x, dy = this.y - b.y;
     this.lx = dx * b.ca + dy * b.sa; this.ly = -dx * b.sa + dy * b.ca;
     this.slide = -this.vx * this.ny + this.vy * this.nx;
-    this.at = b; this.stuckT = 0; this.airT = 0; this.charge = 0;
+    this.at = b; this.grip = false; this.stuckT = 0; this.airT = 0; this.charge = 0;
     if (b.kind === 'barrel') {
       b.vx += this.vx * 0.42; b.vy += this.vy * 0.42;
       b.w += clamp((dx * this.vy - dy * this.vx) * 0.00004, -2.4, 2.4);
@@ -398,7 +407,7 @@ export class Sim {
     closest(b, this.x, this.y);
     this.nx = hit.nx; this.ny = hit.ny;
     if (b.mats[hit.e] === SPIKE) { this.die(this.nx, this.ny); return; }
-    if (b.mats[hit.e] === ICE) {
+    if (b.mats[hit.e] === ICE && !this.grip) {
       this.gravityAt(this.x, this.y, this.g);
       const tx = -this.ny, ty = this.nx, gl = hyp(this.g.x, this.g.y) || 1;
       this.slide = clamp((this.slide + (this.g.x * tx + this.g.y * ty) * 0.8 * dt) * dexp(-0.9 * dt), -620, 620);

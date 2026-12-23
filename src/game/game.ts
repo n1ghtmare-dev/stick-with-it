@@ -24,6 +24,8 @@ import type { Body, SimEvent, Snapshot } from './sim.ts';
 import { persist, save } from './store.ts';
 import { Lava, POWERS, TWISTS, ZONE, isGold, towerChunk } from './tower.ts';
 import type { PowerId } from './tower.ts';
+import { revive, worth } from './haven.ts';
+import type { Spot } from './haven.ts';
 import { CHUNK, CLIMB_CHUNK, METRE, Streamer, crystalPos, freeChunk, hasCrystal } from './worldgen.ts';
 
 /** Somebody's best height, a line across the tower. */
@@ -95,6 +97,8 @@ export class Game {
   private goo = 1e9; private lava: Lava | null = null; private seed = 0; private zone = 0; private until: Partial<Record<PowerId, number>> = {}; private twist = -1;
   private marks: { l: LabelTex; m: Mark; done: number }[] = []; private icons: WebGLTexture[] = [];
   private safe = { x: 0, y: 0 }; private savedAt = 0;
+  /** Pops in a row since the last new place: after a few the open world offers an easier one. */
+  private falls = 0;
   private buffered = 0;
   private cannonKick = 0;
   private raw = 0;
@@ -257,8 +261,7 @@ export class Game {
     this.stream = new Streamer(this.sim, (k) => { const [x, y] = k.split(',').map(Number), c = freeChunk(x, y, taken); this.adopt(c); return c; });
     this.stream.onDrop = (c) => this.unload(c);
     this.safe = save.free.x || save.free.y ? { x: save.free.x, y: save.free.y } : { x: 0, y: -110 };
-    this.sim.spawn(this.safe.x, this.safe.y);
-    this.syncFree();
+    this.falls = 0; this.comeBack();
     this.setBiome(this.localBiome(), true); this.focus();
     this.hooks.hud();
   }
@@ -270,7 +273,7 @@ export class Game {
       for (const b of this.sim.bodies) { b.px = b.x; b.py = b.y; b.pa = b.a; }
       this.sim.ox = this.sim.x; this.sim.oy = this.sim.y;
       this.runMs = 0;
-    } else if (this.mode === 'free') { this.sim.spawn(this.safe.x, this.safe.y); }
+    } else if (this.mode === 'free') this.comeBack();
     this.blob.reset(); this.blob.size = 1; this.aim = null; this.after = 0; this.over = false; this.acc = 0;
     this.fx.ring(this.sim.x, this.sim.y, 60, this.color()[0]);
     this.hooks.hud();
@@ -287,6 +290,16 @@ export class Game {
     if (now) this.easeSky(1);
   }
   private focus() { const c = this.cam; c.x = this.sim.x; c.y = this.sim.y - 80; c.vx = c.vy = 0; c.roll = 0; c.shake = 0; c.z = 0.8; }
+  /** Back to the remembered place of the open world, holding on to it. */
+  private comeBack() {
+    const s = this.sim;
+    s.spawn(this.safe.x, this.safe.y); this.syncFree();
+    const p = revive(s, this.safe, this.falls >= 4);
+    if (this.falls >= 4) this.falls = 0;
+    if (p) this.remember(p); else { this.safe = { x: 0, y: -110 }; s.spawn(0, -110); this.syncFree(); revive(s, this.safe); }
+  }
+  private remember(p: Spot) { this.safe = p; save.free.x = Math.round(p.x); save.free.y = Math.round(p.y); }
+
   private syncFree() {
     const cx = Math.round(this.sim.x / CHUNK), cy = Math.round(this.sim.y / CHUNK), k: string[] = [];
     for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) k.push(`${cx + i},${cy + j}`);
@@ -394,7 +407,7 @@ export class Game {
       this.after += dt; this.blob.size = 0;
       if (this.after > (this.mode === 'climb' ? 0.9 : 0.55) && !this.over) {
         this.over = true;
-        if (this.mode === 'climb') this.hooks.climbEnd(this.metres, s.gems); else if (!this.duel) this.restart();
+        if (this.mode === 'climb') this.hooks.climbEnd(this.metres, s.gems); else if (!this.duel) { this.falls++; this.restart(); }
       }
     } else {
       this.blob.size = damp(this.blob.size, s.cannon ? 0.62 : 1, 16, dt);
@@ -613,9 +626,10 @@ export class Game {
       this.syncFree();
       const b = this.localBiome();
       if (b !== this.biome) { this.setBiome(b); this.hooks.toast(...REGIONS[b]); }
-      if (s.at?.kind === 'solid' && !s.at.crumble && !s.at.move && !s.at.spin && !s.at.swing && s.stuckT > 0.2 && s.stuckT < 0.4) {
-        this.safe = { x: s.x, y: s.y };
-        if (this.time - this.savedAt > 6) { this.savedAt = this.time; save.free.x = Math.round(s.x); save.free.y = Math.round(s.y); persist(); }
+      if (s.at && s.stuckT > 0.2 && s.stuckT < 0.4 && worth(s)) {
+        if (Math.hypot(s.x - this.safe.x, s.y - this.safe.y) > 60) this.falls = 0;
+        this.remember({ x: s.x, y: s.y });
+        if (this.time - this.savedAt > 6) { this.savedAt = this.time; persist(); }
       }
       if (!s.dead && s.airT > 3.4) { s.dead = true; this.onEvent({ type: 'die', x: s.x, y: s.y, nx: 0, ny: -1, v: 0 }); }
       const cx = Math.round(s.x / CHUNK), cy = Math.round(s.y / CHUNK), c = this.compass;
