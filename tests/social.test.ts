@@ -47,6 +47,12 @@ test('strangers are paired, play for cups and never see each other’s Telegram 
   assert.equal(store.data.users['1'].friends['2'], undefined, 'a random duel does not make friends by itself');
 });
 
+test('a repeated search request does not throw the player out of the fight', () => {
+  const { client } = setup(), a = client(1, 'A'), b = client(2, 'B');
+  a.say({ t: 'seek', on: true }); b.say({ t: 'seek', on: true }); b.say({ t: 'seek', on: true }); a.say({ t: 'seek', on: true });
+  assert.ok(a.last('go') && !a.last('end') && !b.last('end') && !a.last('left'));
+});
+
 test('leaving between the rounds is a defeat', async () => {
   const { client, store } = setup(), a = client(1, 'A'), b = client(2, 'B');
   store.data.users['2'].cups = 300;

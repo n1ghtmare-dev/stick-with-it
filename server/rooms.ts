@@ -257,7 +257,8 @@ export class Rooms {
   /* ───────────── random rivals ───────────── */
 
   private seek(c: Client) {
-    if (this.queue.some((q) => q.c === c)) return;
+    // A repeated request may arrive when the rival has already been found: it must not end the fight.
+    if (this.queue.some((q) => q.c === c) || (c.room?.rnd && !c.room.over)) return;
     this.leave(c);
     this.queue.push({ c, at: Date.now() });
     this.match();
