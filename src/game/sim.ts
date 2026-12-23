@@ -50,7 +50,7 @@ export interface Well { x: number; y: number; r: number; g: number }
 /** `still`: weaker gravity rather than a draught, nothing to see. */
 export interface Wind { x: number; y: number; w: number; h: number; fx: number; fy: number; still?: boolean }
 
-export type EventType = 'stick' | 'launch' | 'air' | 'bounce' | 'gem' | 'orb' | 'crystal' | 'die' | 'win' | 'portal' | 'cannon' | 'fire' | 'ignite' | 'boom' | 'crack' | 'crumble' | 'clash' | 'bump' | 'ink' | 'power' | 'saved';
+export type EventType = 'stick' | 'launch' | 'air' | 'bounce' | 'gem' | 'orb' | 'crystal' | 'die' | 'win' | 'portal' | 'cannon' | 'fire' | 'ignite' | 'boom' | 'crack' | 'crumble' | 'clash' | 'bump' | 'ink' | 'power' | 'saved' | 'zone' | 'rest' | 'erupt' | 'thaw' | 'blast';
 export interface SimEvent { type: EventType; x: number; y: number; nx: number; ny: number; v: number; body?: Body; id?: number }
 
 const PLAYER_KEYS = ['x', 'y', 'vx', 'vy', 'lx', 'ly', 'nx', 'ny', 'slide', 'charge', 'lock', 'launches', 'pcd', 'stuckT', 'airT'] as const;
@@ -251,7 +251,10 @@ export class Sim {
     if (b.swing) { const f = TAU / b.swingT; b.a = b.ha + b.swing * dsin(f * this.t); b.w = b.swing * f * dcos(f * this.t); }
   }
   /** Puts every platform where it belongs at the current time, after a rewind. */
-  settle() { for (const b of this.bodies) if (b.move || b.spin || b.swing) { this.pose(b); b.ca = dcos(b.a); b.sa = dsin(b.a); } }
+  settle() {
+    for (const b of this.bodies) if (b.move || b.spin || b.swing) { this.pose(b); b.ca = dcos(b.a); b.sa = dsin(b.a); }
+    for (const c of this.cannons) c.a = c.a0 + c.sweep * dsin((this.t / c.T) * TAU);
+  }
 
   private moveBody(b: Body, dt: number) {
     b.px = b.x; b.py = b.y; b.pa = b.a;

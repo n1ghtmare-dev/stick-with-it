@@ -1,7 +1,9 @@
 /** Leaderboards. Scores come from the client, so a run is opened first and its height is checked against the clock. */
 import { randomBytes } from 'node:crypto';
-import type { BoardKind, BoardRow, BoardView } from '../src/net/protocol.ts';
+import { unpack } from '../src/game/tape.ts';
+import type { BoardKind, BoardRow, BoardView, PassRow, PassView } from '../src/net/protocol.ts';
 import type { Store } from './store.ts';
+import type { Tapes } from './tapes.ts';
 
 /** Nobody climbs faster: the best human runs stay under 10 m/s; the head start covers the powers that throw you up. */
 const MAX_SPEED = 20, HEAD_START = 60, RUN_TTL = 3 * 3600_000, TOP = 50;
@@ -9,8 +11,9 @@ const utcDay = (now: number) => Math.floor(now / 86400000);
 
 export class Board {
   private store: Store;
+  private tapes: Tapes | null;
   private runs = new Map<string, { user: string; at: number; day: number }>();
-  constructor(store: Store) { this.store = store; }
+  constructor(store: Store, tapes: Tapes | null = null) { this.store = store; this.tapes = tapes; }
 
   /** Opens a run; `day` is 0 for a free climb. Players live in different time zones, so neighbours of the UTC day are fine. */
   open(user: string, day: number, now = Date.now()): string {
@@ -21,14 +24,48 @@ export class Board {
     return id;
   }
 
-  /** Closes a run once. Returns false for unknown, foreign or impossible results. */
-  submit(user: string, run: string, metres: number, now = Date.now()): boolean {
+  /** Closes a run once. Returns false for unknown, foreign or impossible results. `done` resolves when the tape of a record is in place. */
+  done: Promise<void> = Promise.resolve();
+  submit(user: string, run: string, metres: number, now = Date.now(), tape = ''): boolean {
     const r = this.runs.get(run);
     if (!r || r.user !== user) return false;
     this.runs.delete(run);
     if (now - r.at > RUN_TTL || !Number.isInteger(metres) || metres < 1 || metres > ((now - r.at) / 1000) * MAX_SPEED + HEAD_START) return false;
-    this.store.score(user, metres, r.day, now);
+    const fell = this.store.score(user, metres, r.day, now), slots = [...(fell.best ? ['c'] : []), ...(fell.day ? ['d' + r.day] : [])];
+    if (this.tapes && slots.length) {
+      // The old tape shows another run now.
+      for (const s of slots) this.tapes.drop(this.store.keyOf(user), s);
+      if (r.day) this.tapes.prune(r.day);
+      if (tape) this.done = this.keep(user, tape, metres, r.day, slots);
+    }
     return true;
+  }
+  private async keep(user: string, tape: string, metres: number, day: number, slots: string[]) {
+    const q = unpack(tape), t = this.tapes!, key = this.store.keyOf(user);
+    if (q?.kind !== 'c' || q.n !== day) return;
+    const got = await t.check(tape);
+    if (got?.metres !== metres) { console.log('a tape does not match its result:', metres, got?.metres); return; }
+    for (const s of slots) {
+      // A better run, or a request to forget the player, may have come in the meantime.
+      const u = this.store.data.users[user], now = s === 'c' ? u?.best : u && this.store.data.days[day]?.[user];
+      if (now?.[0] === metres) await t.write(key, s, tape);
+    }
+  }
+
+  /** A finished level: the server plays the tape and believes only its own eyes. */
+  async pass(user: string, tape: string, now = Date.now()): Promise<number | null> {
+    const q = unpack(tape), t = this.tapes;
+    if (q?.kind !== 'l' || !t) return null;
+    const got = await t.check(tape), key = this.store.keyOf(user), slot = 'l' + q.n;
+    if (!got?.won) return null;
+    if (this.store.passed(user, q.n, got.launches, got.ticks, now, !t.has(key, slot))) await t.write(key, slot, tape);
+    return q.n;
+  }
+  passes(level: number, user: string): PassView {
+    const { users } = this.store.data, mine = users[user]?.friends ?? {}, t = this.tapes;
+    const all = Object.keys(users).filter((id) => users[id].way?.[level] && t?.has(this.store.keyOf(id), 'l' + level)).map((id) => ({ id, w: users[id].way![level] })).sort((a, b) => a.w[0] - b.w[0] || a.w[1] - b.w[1] || a.w[2] - b.w[2]);
+    const row = (q: (typeof all)[number], i: number): PassRow => ({ k: this.store.keyOf(q.id), look: this.store.lookOf(q.id), n: i + 1, name: users[q.id].name, v: q.w[0], t: Math.round(q.w[1] / 12) / 10, me: q.id === user, fr: !!mine[q.id], tp: true }), at = all.findIndex((q) => q.id === user);
+    return { top: all.slice(0, 30).map(row), me: at < 0 ? null : row(all[at], at), total: all.length };
   }
 
   view(kind: BoardKind, day: number, user: string, friends: boolean): BoardView {
@@ -40,7 +77,7 @@ export class Board {
     const ids = kind === 'day' ? Object.keys(today).filter((id) => users[id]) : Object.keys(users);
     // Equal results: whoever got there first stays ahead.
     const all = ids.filter((id) => !friends || id === user || mine[id]).map((id) => ({ id, v: value(id) })).filter((q) => q.v[0] > 0).sort((a, b) => b.v[0] - a.v[0] || a.v[1] - b.v[1]);
-    const row = (q: { id: string; v: [number, number] }, i: number): BoardRow => ({ k: this.store.keyOf(q.id), look: this.store.lookOf(q.id), n: i + 1, name: users[q.id].name, v: q.v[0], me: q.id === user, fr: !!mine[q.id] });
+    const row = (q: { id: string; v: [number, number] }, i: number): BoardRow => ({ k: this.store.keyOf(q.id), look: this.store.lookOf(q.id), n: i + 1, name: users[q.id].name, v: q.v[0], me: q.id === user, fr: !!mine[q.id], ...(kind !== 'rank' && this.tapes?.has(this.store.keyOf(q.id), kind === 'day' ? 'd' + day : 'c') ? { tp: true } : {}) });
     const at = all.findIndex((q) => q.id === user);
     return { top: all.slice(0, TOP).map(row), me: at < 0 ? null : row(all[at], at), total: all.length };
   }

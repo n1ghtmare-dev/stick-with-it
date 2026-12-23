@@ -27,7 +27,7 @@ export const POWERS: { id: PowerId; ru: string; en: string; c: number; span: num
 
 /** The daily route has a twist of its own. */
 export const TWISTS: { ru: string; en: string }[] = [
-  { ru: 'лунные прыжки', en: 'moon jumps' }, { ru: 'капли ×2', en: 'drops ×2' }, { ru: 'два прыжка в воздухе', en: 'two mid-air jumps' }, { ru: 'щит на старте', en: 'a shield to start with' },
+  { ru: 'лунные прыжки', en: 'moon jumps' }, { ru: 'капли ×2', en: 'drops ×2' }, { ru: 'взлёт на старте', en: 'a rocket start' }, { ru: 'щит на старте', en: 'a shield to start with' },
 ];
 
 /* ───────────── zones ───────────── */
@@ -100,7 +100,8 @@ const ZONES: Zone[] = [
     at.forEach(([x, y], i) => {
       const [tx, ty] = at[i + 1] ?? [last[0], last[1] - 70], dx = tx - x, d = Math.sqrt(dx * dx + (ty - y) ** 2), t = d / 1330;
       p.claim(x - 80, y - 80, x + 80, y + 80);
-      p.b.cannon(x, y, (Math.atan2(ty - 750 * t * t - y, dx) * 180) / Math.PI, 9 + hard * 13, 2.6 - hard * 0.5);
+      // Rounded: phones may differ in the last digit of atan2.
+      p.b.cannon(x, y, Math.round((Math.atan2(ty - 750 * t * t - y, dx) * 18000) / Math.PI) / 100, 9 + hard * 13, 2.6 - hard * 0.5);
       for (const f of [0.35, 0.55, 0.75]) p.gem(x + dx * f, y + (ty - y) * f - 14);
       if (i) p.saw(-Math.sign(dx) * 270, y - 190, 42, { dy: 130, T: 2.8 });
     });

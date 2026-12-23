@@ -20,7 +20,9 @@ export interface User { name: string; lang: 'ru' | 'en'; src: string; at: number
   /** Own invitation code, who invited this player, whom this player has invited; `ok` once the newcomer has really played. */
   code?: string; by?: string; refs?: string[]; ok?: boolean;
   /** Wants a message when somebody looks for a fight; when the last one was sent. */
-  bell?: boolean; rung?: number }
+  bell?: boolean; rung?: number;
+  /** Best checked passages: level → launches, steps, when. */
+  way?: Record<string, [launches: number, ticks: number, at: number]> }
 export interface Progress { lv: number; stars: number; drops: number; jumps: number; pops: number }
 /** The owner thinks in Moscow days. */
 const ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -121,17 +123,27 @@ export class Store {
     this.dirty = true;
     if (u.pr && u.pr.lv > 0) this.settled(id);
   }
-  /** Keeps the best result; `day` is 0 outside the daily route. */
-  score(id: string, metres: number, day: number, at: number) {
+  /** Keeps the best result; `day` is 0 outside the daily route. Tells which records have fallen. */
+  score(id: string, metres: number, day: number, at: number): { best: boolean; day: boolean } {
+    const fell = { best: false, day: false };
     const u = this.data.users[id], { days } = this.data;
-    if (!u) return;
-    if (metres > (u.best?.[0] ?? 0)) u.best = [metres, at];
+    if (!u) return fell;
+    if (metres > (u.best?.[0] ?? 0)) { u.best = [metres, at]; fell.best = true; }
     if (day) {
       const d = (days[day] ??= {});
-      if (metres > (d[id]?.[0] ?? 0)) d[id] = [metres, at];
+      if (metres > (d[id]?.[0] ?? 0)) { d[id] = [metres, at]; fell.day = true; }
       for (const k of Object.keys(days)) if (+k < day - 7) delete days[k];
     }
     this.dirty = true;
+    return fell;
+  }
+  /** A checked passage of a level; true when it beats the player's own one: fewer launches, then less time. */
+  passed(id: string, level: number, launches: number, ticks: number, at: number, force = false): boolean {
+    const u = this.data.users[id], was = u?.way?.[level];
+    if (!u || (was && !force && (was[0] < launches || (was[0] === launches && was[1] <= ticks)))) return false;
+    (u.way ??= {})[level] = [launches, ticks, at];
+    this.dirty = true;
+    return true;
   }
   befriend(a: string, b: string) {
     const { users } = this.data;

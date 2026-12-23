@@ -15,21 +15,24 @@ import { powerIcon } from '../ui/power.ts';
 import { PALETTES, terrainMesh } from '../render/terrain.ts';
 import type { Builder, Hint, Label } from './builder.ts';
 import { buildLevel } from './levels.ts';
-import type { Player, Relay } from '../net/protocol.ts';
+import type { Look, Player, Relay } from '../net/protocol.ts';
 import { DuelSim, INK_COST } from './duel.ts';
 import type { DuelEvent } from './duel.ts';
 import { Intro, LAND, POP } from './intro.ts';
 import { R, STEP, Sim, laserOn } from './sim.ts';
 import type { Body, SimEvent, Snapshot } from './sim.ts';
 import { persist, save } from './store.ts';
-import { Lava, POWERS, TWISTS, ZONE, isGold, towerChunk } from './tower.ts';
+import { POWERS, ZONE } from './tower.ts';
 import type { PowerId } from './tower.ts';
+import { Climb, dailySeed } from './climb.ts';
+import { aimOf, openLevel, pack, shoot, toShot } from './tape.ts';
+import type { Shot, Tape } from './tape.ts';
 import { revive, worth } from './haven.ts';
 import type { Spot } from './haven.ts';
-import { CHUNK, CLIMB_CHUNK, METRE, Streamer, crystalPos, freeChunk, hasCrystal } from './worldgen.ts';
+import { CHUNK, METRE, Streamer, crystalPos, freeChunk, hasCrystal } from './worldgen.ts';
 
 /** Somebody's best height, a line across the tower. */
-export interface Mark { m: number; name: string; c: number; own?: boolean }
+export interface Mark { m: number; name: string; c: number; own?: boolean; /** Profile key, when the run can be watched. */ k?: string; look?: Look }
 export type Mode = 'menu' | 'level' | 'climb' | 'free' | 'duel';
 export { INK_COST };
 export interface Hooks {
@@ -42,6 +45,8 @@ export interface Hooks {
   /** The opening flight has begun or ended. */
   scene(): void;
   crystal(count: number): void;
+  /** A played back run is over. */
+  tapeEnd(): void;
   /** Duel traffic to the rival. */
   net(m: Relay, now: boolean): void;
   duelDead(metres: number, tick: number): void;
@@ -94,7 +99,11 @@ export class Game {
   private av = { x: 0, y: 0, p: 0 };
   private pre = new Float32Array(44);
   private after = 0; private over = false;
-  private goo = 1e9; private lava: Lava | null = null; private seed = 0; private zone = 0; private until: Partial<Record<PowerId, number>> = {}; private twist = -1;
+  private goo = 1e9; private climb: Climb | null = null;
+  /** Launches of the run in progress, and the run that is being played back instead of the player. */
+  private rec: Shot[] = []; private tick = 0; private tape: Tape | null = null; private next = 0; private actor: Look | null = null;
+  /** Speed of the playback. */
+  rate = 1;
   private marks: { l: LabelTex; m: Mark; done: number }[] = []; private icons: WebGLTexture[] = [];
   private safe = { x: 0, y: 0 }; private savedAt = 0;
   /** Pops in a row since the last new place: after a few the open world offers an easier one. */
@@ -134,7 +143,7 @@ export class Game {
     for (const l of this.labels) this.gl.freeTexture(l.tex);
     if (this.rival) { this.gl.freeTexture(this.rival.name.tex); this.rival = null; }
     for (const q of this.marks) this.gl.freeTexture(q.l.tex);
-    this.marks = []; this.lava = null; this.zone = 0; this.until = {}; this.powers = []; this.twist = -1;
+    this.marks = []; this.climb = null; this.powers = []; this.rec = []; this.tick = 0; this.tape = null; this.next = 0; this.actor = null; this.rate = 1;
     this.duel = null; this.brain = null; this.ink = 0; this.lead = null; this.pace = 1; this.popped = [false, false]; this.deadSeen = [0, 0]; this.glide.forEach((g) => { g.x = g.y = 0; });
     this.labels = []; this.hints = []; this.stream = null; this.start = null;
     this.fx.clear(); this.blob.reset(); this.blob.size = 1;
@@ -160,10 +169,8 @@ export class Game {
   playLevel(i: number, opening = false) {
     this.clearWorld();
     this.mode = 'level'; this.level = i;
-    const b = buildLevel(i);
+    const b = openLevel(i);
     this.sim = b.sim; this.adopt(b);
-    for (let t = 0; t < 1.5 && !this.sim.at; t += STEP) this.sim.step();
-    this.sim.events.length = 0; this.sim.launches = 0;
     this.start = this.sim.save();
     this.setBiome(b.biome, true); this.focus();
     if (opening && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -175,22 +182,34 @@ export class Game {
     this.hooks.hud();
   }
 
-  playClimb(daily: boolean, day: number) {
+  playClimb(daily: boolean, day: number) { this.tower(daily ? day : 0, daily ? dailySeed(day) : (Math.random() * 1e9) | 0); }
+  private tower(day: number, seed: number) {
     this.clearWorld();
-    this.mode = 'climb'; this.daily = daily;
-    const seed = daily ? day * 7919 + 3 : (Math.random() * 1e9) | 0;
-    this.seed = seed; this.twist = daily ? day % TWISTS.length : -1;
-    this.sim = new Sim(); this.sim.air = this.twist === 2 ? 2 : 1;
-    if (this.twist === 0) this.sim.gravity = 1080;
-    if (this.twist === 3) this.sim.shield = 1;
-    this.stream = new Streamer(this.sim, (k) => { const c = towerChunk(+k, seed); this.adopt(c); return c; });
-    this.stream.onDrop = (c) => this.unload(c);
-    this.stream.sync(['0', '1']);
-    this.sim.spawn(0, -30);
-    this.lava = new Lava(); this.goo = this.lava.y;
+    this.mode = 'climb'; this.daily = day > 0;
+    this.climb = new Climb(day, seed, (c) => this.adopt(c), (c) => this.unload(c));
+    this.sim = this.climb.sim; this.stream = this.climb.stream;
+    this.goo = this.climb.lava.y;
     this.setBiome(0, true); this.focus();
     this.hooks.hud();
   }
+
+  /** Plays somebody's run back; `look` is what their blob wears. */
+  playTape(q: Tape, look: Look) {
+    if (q.kind === 'c') this.tower(q.n, q.seed); else this.playLevel(q.n);
+    this.tape = q; this.actor = look; this.after = 0;
+    // Nobody wants to watch a long look around before the first launch.
+    const skip = (q.shots[0]?.t ?? 0) - 110;
+    for (; this.tick < skip; this.tick++) { if (this.climb) this.climb.step(); else this.sim.step(); this.sim.events.length = 0; }
+    this.focus(); this.hooks.hud();
+  }
+  get watching() { return !!this.tape; }
+  /** The run so far as a tape; ends at the current step. */
+  record(): string {
+    const c = this.climb;
+    return pack({ kind: c ? 'c' : 'l', n: c ? c.day : this.level, seed: c?.seed ?? 0, end: this.tick, shots: this.rec });
+  }
+  /** Launches of the played back run that are due now. */
+  private feed() { const q = this.tape!; while (q.shots[this.next]?.t === this.tick) { shoot(this.sim, q.shots[this.next++]); this.flushEvents(); this.hooks.hud(); } }
 
   private unload(c: Builder) {
     c.sim.bodies.forEach((o) => this.freeBody(o));
@@ -267,7 +286,8 @@ export class Game {
   }
 
   restart() {
-    if (this.intro) return;
+    if (this.intro || this.tape) return;
+    this.rec = []; this.tick = 0;
     if (this.mode === 'level' && this.start) {
       this.sim.load(this.start); this.sim.launches = 0; this.sim.gems = 0; this.sim.events.length = 0;
       for (const b of this.sim.bodies) { b.px = b.x; b.py = b.y; b.pa = b.a; }
@@ -306,9 +326,9 @@ export class Game {
     this.stream!.sync(k);
   }
 
-  skin(): Skin { const id = this.stage?.skin ?? save.skin; return SKINS.find((s) => s.id === id) ?? SKINS[0]; }
-  private hat() { const id = this.stage?.hat ?? save.hat; return HATS.some((h) => h.id === id) ? id : ''; }
-  private trail() { return this.stage?.trail ?? save.trail; }
+  skin(): Skin { const id = this.stage?.skin ?? this.actor?.[0] ?? save.skin; return SKINS.find((s) => s.id === id) ?? SKINS[0]; }
+  private hat() { const id = this.stage?.hat ?? this.actor?.[1] ?? save.hat; return HATS.some((h) => h.id === id) ? id : ''; }
+  private trail() { return this.stage?.trail ?? this.actor?.[2] ?? save.trail; }
   private color() { return skinColors(this.skin(), this.time); }
 
   /* ───────────── input ───────────── */
@@ -316,11 +336,13 @@ export class Game {
   private down(e: PointerEvent) {
     sound.unlock();
     if (this.intro) { this.intro.fast = true; return; }
-    if (this.aim || this.paused || this.mode === 'menu' || this.sim.won) return;
+    if (this.aim || this.paused || this.tape || this.mode === 'menu' || this.sim.won) return;
     this.aim = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY };
   }
   private readAim() {
-    const a = this.aim, v = this.av;
+    const a = this.aim, v = this.av, q = this.tape?.shots[this.next];
+    // A played back run shows its aim for a blink before every launch.
+    if (q && q.t - this.tick < 40) { const w = aimOf(q); v.x = w.x; v.y = w.y; v.p = w.p; return v; }
     if (!a) { v.p = 0; return v; }
     const s = save.set.inv ? 1 : -1, dx = (a.x - a.x0) * s, dy = (a.y - a.y0) * s, l = Math.hypot(dx, dy);
     if (l < 12) { v.p = 0; return v; }
@@ -346,7 +368,8 @@ export class Game {
       this.sendDuel(true);
       return;
     }
-    if (this.sim.launch(x, y, p)) { save.stat.launch++; this.flushEvents(); this.hooks.hud(); }
+    const q = toShot(x, y, p, this.tick);
+    if (shoot(this.sim, q)) { if (this.mode !== 'free') this.rec.push(q); save.stat.launch++; this.flushEvents(); this.hooks.hud(); }
   }
 
   /* ───────────── simulation ───────────── */
@@ -359,6 +382,12 @@ export class Game {
     this.raw = raw;
     if (!this.paused) this.update(dt);
     if (!this.covered) this.draw(dt);
+  }
+
+  /** Playback: long waits are hurried through, a launch in mid-air gets a moment to be seen. */
+  private tempo(dt: number, aiming: boolean) {
+    const s = this.sim, q = this.tape!.shots[this.next], idle = (s.at || s.cannon) && (!q || q.t - this.tick > 80);
+    return damp(this.slow, this.rate * (idle ? 3 : aiming && !s.at && !s.cannon ? 0.5 : 1), 14, dt);
   }
 
   /** Lowers the resolution on slow devices instead of dropping frames. */
@@ -375,8 +404,10 @@ export class Game {
     if (this.intro) { this.introUpdate(dt, this.intro); return; }
     const v = this.readAim(), aiming = v.p > 0 && s.canLaunch();
     // A shared clock cannot be slowed down, so there is no bullet time in duels.
-    this.slow = this.mode === 'duel' ? 1 : damp(this.slow, aiming ? (s.at || s.cannon ? 0.45 : 0.16) : 1, aiming ? 18 : 26, dt);
+    this.slow = this.mode === 'duel' ? 1 : this.tape ? this.tempo(dt, aiming) : damp(this.slow, aiming ? (s.at || s.cannon ? 0.45 : 0.16) : 1, aiming ? 18 : 26, dt);
     if (s.won) this.slow = damp(this.slow, 0.5, 6, dt);
+    // A tape that never comes to its end would keep the viewer forever.
+    if (this.tape && !this.over && this.tick > this.tape.end + 360) { this.over = true; this.hooks.tapeEnd(); }
     const g = dt * this.slow;
     if (this.mode === 'menu') this.menuPlay(dt);
     if (!s.dead && !s.won && (s.launches > 0 || this.mode !== 'level')) this.runMs += dt * 1000;
@@ -388,7 +419,12 @@ export class Game {
       this.acc = this.clock - tick * STEP;
     } else {
       this.acc += g;
-      while (this.acc >= STEP) { s.step(); this.acc -= STEP; if (s.events.length) this.flushEvents(); }
+      while (this.acc >= STEP) {
+        if (this.tape) this.feed();
+        if (this.climb) this.climb.step(); else s.step();
+        this.tick++; this.acc -= STEP;
+        if (s.events.length) this.flushEvents();
+      }
     }
     if (this.buffered > 0) { this.buffered -= dt; if (s.at && !s.dead) { this.buffered = 0; this.fire(v.x, v.y, 1); } }
     this.cannonKick = damp(this.cannonKick, 0, 9, dt);
@@ -402,12 +438,12 @@ export class Game {
       const q = clamp(this.after / 0.6, 0, 1), a = this.after * 13, d = 46 * (1 - q);
       this.blob.size = 1 - q * q;
       this.blob.update(dt, s.goal.x + Math.cos(a) * d, s.goal.y + Math.sin(a) * d, 300, 0, null, null, look, mood);
-      if (this.after > 1 && !this.over) { this.over = true; this.hooks.win(s.gems, s.launches, this.runMs); }
+      if (this.after > 1 && !this.over) { this.over = true; if (this.tape) this.hooks.tapeEnd(); else this.hooks.win(s.gems, s.launches, this.runMs); }
     } else if (dead) {
       this.after += dt; this.blob.size = 0;
       if (this.after > (this.mode === 'climb' ? 0.9 : 0.55) && !this.over) {
         this.over = true;
-        if (this.mode === 'climb') this.hooks.climbEnd(this.metres, s.gems); else if (!this.duel) { this.falls++; this.restart(); }
+        if (this.tape) this.hooks.tapeEnd(); else if (this.mode === 'climb') this.hooks.climbEnd(this.metres, s.gems); else if (!this.duel) { this.falls++; this.restart(); }
       }
     } else {
       this.blob.size = damp(this.blob.size, s.cannon ? 0.62 : 1, 16, dt);
@@ -589,39 +625,19 @@ export class Game {
       this.goo = this.duel.goo();
       this.setBiome(this.localBiome());
     } else if (this.mode === 'climb') {
-      const m = Math.max(0, Math.floor((-20 - s.y) / METRE)), lava = this.lava!;
-      if (m > this.metres && !s.dead) { this.metres = m; this.hooks.hud(); }
-      const c = Math.max(0, Math.floor(-s.y / CLIMB_CHUNK));
-      this.stream!.sync([c - 1, c, c + 1].filter((i) => i >= 0).map(String));
+      const c = this.climb!, now = c.powers();
+      if (c.metres > this.metres) { this.metres = c.metres; this.hooks.hud(); }
       this.setBiome(this.localBiome());
-      const z = Math.floor(this.metres / ZONE);
-      if (z > this.zone) { this.zone = z; sound.play('up'); haptic('success'); this.fx.ring(s.x, s.y, 300, PALETTES[this.biome].accent, 0.7); }
-      for (const b of this.stream!.chunks) if (b.rest && b.rest === s.at) { b.rest = null; lava.rest(s.y); this.fx.ring(s.x, s.y, 200, 0xffffff, 0.5); }
-      if (s.launches > 0 && !s.dead && s.boost <= 0) {
-        const was = lava.frozen;
-        if (lava.step(g, s.y, this.metres, isGold(this.metres, this.seed))) { sound.play('ignite'); haptic('heavy'); }
-        if (lava.rage > 0) this.cam.shake = Math.max(this.cam.shake, 3);
-        if (was > 0 && lava.frozen <= 0) { sound.play('crack'); this.hooks.hud(); }
-      }
-      this.goo = lava.y;
-      if (!s.dead && s.boost <= 0 && s.y > this.goo - 12) {
-        if (s.shield > 0) {
-          // The shield throws the blob out of the lava, high enough to catch hold of something.
-          s.shield--; s.guard = 1.4; s.at = s.cannon = null; s.y = s.oy = this.goo - 20; s.vy = -1500; s.vx *= 0.3; s.charge = s.air + 1; s.airT = 0;
-          this.onEvent({ type: 'saved', x: s.x, y: s.y, nx: 0, ny: -1, v: 0 });
-        } else {
-          s.dead = true; s.at = s.cannon = null;
-          this.onEvent({ type: 'die', x: s.x, y: s.y, nx: 0, ny: -1, v: 0 });
-        }
-      }
-      this.powerUpdate(g);
+      if (c.lava.rage > 0 && !s.dead) this.cam.shake = Math.max(this.cam.shake, 3);
+      this.goo = c.lava.y;
+      if (now.length !== this.powers.length || now.some((q, i) => q.id !== this.powers[i].id || q.left !== this.powers[i].left)) { this.powers = now; this.hooks.hud(); }
+      if (s.boost > 0) for (let i = 0; i < 3; i++) { this.fx.spark(s.x + (Math.random() - 0.5) * 30, s.y + 30, (Math.random() - 0.5) * 260, 500 + Math.random() * 300, Math.random() < 0.5 ? 0xffb03a : 0xff5a2a, 40); if (!i) this.fx.smoke(s.x, s.y + 40, 0, 160, 0xd8c8c0, 26); }
       for (const q of this.marks) if (!q.done && !s.dead && this.metres >= q.m.m) {
         q.done = this.time; const c = q.m.own ? 0xffd257 : q.m.c, y = q.l.l.y;
         this.fx.ring(s.x, y, 260, c, 0.7); this.fx.burst(s.x, y, q.m.own ? 60 : 26, c, 760); sound.play(q.m.own ? 'win' : 'star', 1); haptic('success');
         if (q.m.own) this.cam.shake = 10;
         this.hooks.passed(q.m);
       }
-      if (Math.abs(s.x) > 540 && !s.at) { s.x = clamp(s.x, -540, 540); if (s.vx * s.x > 0) s.vx *= -0.65; }
     } else if (this.mode === 'free') {
       this.syncFree();
       const b = this.localBiome();
@@ -640,28 +656,6 @@ export class Game {
         if (d < best) { best = d; c.on = true; c.d = d; c.a = Math.atan2(p.y - s.y, p.x - s.x); }
       }
     }
-  }
-
-  private takePower(id: PowerId) {
-    const s = this.sim, q = POWERS.find((w) => w.id === id)!;
-    if (id === 'shield') s.shield = Math.min(2, s.shield + 1);
-    else if (id === 'freeze') { this.lava!.frozen = 9; this.lava!.warn = this.lava!.rage = 0; sound.play('freeze'); }
-    else if (id === 'boost') { s.boost = 1.25; this.cam.shake = 14; sound.play('fire'); }
-    else this.until[id] = this.metres + q.span;
-    this.hooks.toast(q.ru, q.en); this.hooks.hud();
-  }
-  private powerUpdate(g: number) {
-    const s = this.sim, on = (id: PowerId) => (this.until[id] ?? 0) > this.metres, now: { id: PowerId; left: number }[] = [];
-    s.air = (this.twist === 2 ? 2 : 1) + (on('wings') ? 1 : 0);
-    if (s.shield) now.push({ id: 'shield', left: s.shield });
-    if (this.lava!.frozen > 0) now.push({ id: 'freeze', left: Math.ceil(this.lava!.frozen) });
-    for (const id of ['wings', 'magnet', 'double'] as const) if (on(id)) now.push({ id, left: this.until[id]! - this.metres });
-    if (now.length !== this.powers.length || now.some((q, i) => q.id !== this.powers[i].id || q.left !== this.powers[i].left)) { this.powers = now; this.hooks.hud(); }
-    if (on('magnet') && !s.dead) for (const p of s.picks) if (p.kind === 'gem' && !p.off) {
-      const dx = s.x - p.x, dy = s.y - p.y, d = Math.hypot(dx, dy);
-      if (d < 380 && d > 1) { const v = Math.min(d, (500 + (380 - d) * 3) * g); p.x += (dx / d) * v; p.y += (dy / d) * v; }
-    }
-    if (s.boost > 0) for (let i = 0; i < 3; i++) { this.fx.spark(s.x + (Math.random() - 0.5) * 30, s.y + 30, (Math.random() - 0.5) * 260, 500 + Math.random() * 300, Math.random() < 0.5 ? 0xffb03a : 0xff5a2a, 40); if (!i) this.fx.smoke(s.x, s.y + 40, 0, 160, 0xd8c8c0, 26); }
   }
 
   /** The title screen hero hops around on its own. */
@@ -692,10 +686,10 @@ export class Game {
       case 'launch': this.blob.kick(e.nx, e.ny, -220); fx.splash(e.x - e.nx * 16, e.y - e.ny * 16, -e.nx, -e.ny, 200 + e.v * 0.32, 12, a, 0.9); play('launch', e.v / 1180); if (!quiet) haptic('soft'); break;
       case 'air': this.blob.kick(e.nx, e.ny, -260); fx.ring(e.x, e.y, 90, 0x7df6ff, 0.35); fx.splash(e.x, e.y, -e.nx, -e.ny, 520, 14, a, 0.8); play('air'); haptic('medium'); break;
       case 'bounce': this.blob.kick(e.nx, e.ny, 420); fx.ring(e.x, e.y, 90, 0xff8ac6, 0.4); fx.splash(e.x, e.y, e.nx, e.ny, 420, 10, a); if (e.body) e.body.tm = 0.5; play('bounce'); haptic('rigid'); break;
-      case 'gem': fx.burst(e.x, e.y, 14, 0xffc933); fx.ring(e.x, e.y, 60, 0xffe07a, 0.35); save.stat.gems++; if (this.mode === 'climb' && (this.twist === 1 || (this.until.double ?? 0) > this.metres)) this.sim.gems++; if (this.mode === 'free') save.drops++; play('gem'); haptic('light'); this.hooks.hud(); break;
+      case 'gem': fx.burst(e.x, e.y, 14, 0xffc933); fx.ring(e.x, e.y, 60, 0xffe07a, 0.35); if (!this.tape) save.stat.gems++; if (this.mode === 'free') save.drops++; play('gem'); haptic('light'); this.hooks.hud(); break;
       case 'power': {
         const q = POWERS[e.id ?? 0];
-        fx.ring(e.x, e.y, 240, q.c, 0.7); fx.burst(e.x, e.y, 40, q.c, 700); this.cam.shake = 8; play('orb'); play('reveal', 1); haptic('success'); this.takePower(q.id);
+        fx.ring(e.x, e.y, 240, q.c, 0.7); fx.burst(e.x, e.y, 40, q.c, 700); this.cam.shake = 8; play('orb'); play('reveal', 1); haptic('success'); if (q.id === 'freeze') play('freeze'); this.hooks.toast(q.ru, q.en); this.hooks.hud();
         break;
       }
       case 'saved': this.blob.kick(0, -1, 520); fx.ring(e.x, e.y, 220, 0x5ce1ff, 0.6); fx.burst(e.x, e.y, 36, 0x9beaff, 800); this.cam.shake = 16; play('boom'); play('air'); haptic('heavy'); this.hooks.hud(); break;
@@ -710,7 +704,7 @@ export class Game {
         fx.splash(e.x, e.y, e.nx, e.ny, 760, 46, a, 3); fx.splash(e.x, e.y, 0, -1, 520, 20, b, 3); fx.ring(e.x, e.y, 130, 0xffffff, 0.35);
         for (const o of this.sim.bodies) if (o.kind === 'solid' && Math.hypot(o.x - e.x, o.y - e.y) < o.br + 60) fx.stain(o, e.x - e.nx * R, e.y - e.ny * R, e.nx, e.ny, 1300, b);
         this.cam.shake = 16; this.after = 0; this.over = false; this.aim = null;
-        if (!quiet) { save.stat.deaths++; this.deaths++; haptic('error'); }
+        if (!quiet && !this.tape) { save.stat.deaths++; this.deaths++; haptic('error'); }
         play('die'); break;
       case 'win': this.after = 0; this.over = false; fx.ring(e.x, e.y, 220, 0xffe9a0, 0.8); fx.burst(e.x, e.y, 60, 0xffd257, 900); for (const h of [0xff5d7a, 0x5ce1ff, 0x9bf06b, 0xffd23c]) for (let i = 0; i < 12; i++) fx.add(1, e.x, e.y, (Math.random() - 0.5) * 1100, -Math.random() * 1000, 1.4, 10 + Math.random() * 8, h, 1100, 1.2); play('win'); haptic('success'); break;
       case 'portal': fx.burst(e.x, e.y, 18, 0xb77bff, 500); fx.burst(e.nx, e.ny, 24, 0xffa04a, 600); fx.ring(e.nx, e.ny, 120, 0xffc08a); play('portal'); haptic('medium'); break;
@@ -718,6 +712,11 @@ export class Game {
       case 'fire': this.cannonKick = 1; this.cam.shake = 13; for (let i = 0; i < 12; i++) fx.smoke(e.x, e.y, e.nx * 260, e.ny * 260, 0xe9dff0, 30); fx.burst(e.x, e.y, 14, 0xffb04a, 600); play('fire'); haptic('heavy'); break;
       case 'ignite': play('ignite'); haptic('medium'); break;
       case 'boom': this.cam.shake = 20; fx.burst(e.x, e.y, 40, 0xff8a2a, 900); for (let i = 0; i < 16; i++) fx.smoke(e.x, e.y, 0, 0, 0xd8c8c0, 46); fx.debris(e.x, e.y, 14, 0xff7a1f); fx.ring(e.x, e.y, 200, 0xffd9a0, 0.5); play('boom'); haptic('heavy'); break;
+      case 'zone': play('up'); haptic('success'); fx.ring(e.x, e.y, 300, PALETTES[this.biome].accent, 0.7); break;
+      case 'rest': fx.ring(e.x, e.y, 200, 0xffffff, 0.5); break;
+      case 'erupt': play('ignite'); haptic('heavy'); break;
+      case 'thaw': play('crack'); this.hooks.hud(); break;
+      case 'blast': this.cam.shake = 14; play('fire'); haptic('heavy'); break;
       case 'crack': play('crack'); break;
       case 'crumble': fx.debris(e.x, e.y, 22, PALETTES[e.body!.biome].dark); fx.debris(e.x, e.y, 14, PALETTES[e.body!.biome].base); play('crumble'); break;
     }
@@ -859,7 +858,7 @@ export class Game {
     }
     if (this.marks.length) this.drawMarks(seen, vr, cx, t);
     this.fx.drawTrail(gl, ca, R * (this.intro ? 1.5 : 0.8), 0, this.trail());
-    if (this.aim && this.av.p > 0 && s.canLaunch() && !s.cannon) this.drawAim(ca);
+    if ((this.aim || this.tape) && this.av.p > 0 && s.canLaunch() && !s.cannon) this.drawAim(ca);
     this.blob.draw(gl, this.skin(), this.hat(), s.charge > 0 && !s.at && !s.cannon);
     if (this.mode === 'climb' && !s.dead) {
       const { x, y } = this.blob;
@@ -957,7 +956,7 @@ export class Game {
   private drawGoo(cx: number, cy: number, vr: number, t: number) {
     const gl = this.gl, y = this.goo, x0 = cx - vr - 60, x1 = cx + vr + 60, bottom = cy + vr + 80;
     if (y > bottom) return;
-    const v = this.lava, ice = v && v.frozen > 0, hot = v ? (v.rage > 0 ? 1 : v.warn > 0 ? 0.5 + 0.5 * Math.sin(t * 22) : 0) : 0, wave = ice ? 0.35 : 1 + hot * 1.3;
+    const v = this.climb?.lava, ice = v && v.frozen > 0, hot = v ? (v.rage > 0 ? 1 : v.warn > 0 ? 0.5 + 0.5 * Math.sin(t * 22) : 0) : 0, wave = ice ? 0.35 : 1 + hot * 1.3;
     if (ice) t = Math.floor(t * 0) + (v.frozen < 1.6 ? Math.sin(t * 50) * 0.03 : 0);
     const surf = (x: number, k: number) => y + (Math.sin(x * 0.011 + t * 1.9 + k) * 11 + Math.sin(x * 0.027 - t * 2.7 + k * 2) * 6) * wave + k * 14;
     const warm = (a: number, b: number, c: number) => (ice ? c : mixHex(a, b, hot));
@@ -991,7 +990,7 @@ export class Game {
         gl.sprite('head', X + Math.cos(a) * 2 * u, Y + Math.sin(a) * 2 * u, 18 * u, 18 * u, a, rgba(hex));
       }
     }
-    const v = this.lava;
+    const v = this.climb?.lava;
     if (v && !s.dead) {
       // The lava is still out of sight: the lower edge tells how close it is and when it erupts.
       const gap = (this.goo - cy) * zoom - gl.h / 2, k = v.frozen > 0 ? 0 : v.warn > 0 || v.rage > 0 ? 0.55 + 0.3 * Math.sin(this.time * 14) : clamp(1 - gap / (260 * zoom), 0, 1) * 0.4;

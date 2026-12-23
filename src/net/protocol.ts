@@ -52,8 +52,11 @@ export type ServerMsg = Relay
 
 /** Leaderboards: daily route, best climb, cups of random duels. Telegram ids never leave the server. */
 export type BoardKind = 'day' | 'climb' | 'rank';
-export interface BoardRow { /** Opaque key of the profile. */ k?: string; look?: Look; n: number; name: string; v: number; me: boolean; fr: boolean }
+export interface BoardRow { /** Opaque key of the profile. */ k?: string; look?: Look; n: number; name: string; v: number; me: boolean; fr: boolean; /** The run can be watched. */ tp?: boolean }
 export interface BoardView { top: BoardRow[]; me: BoardRow | null; total: number }
+/** Who has finished a level and how: `v` launches, `t` seconds. */
+export interface PassRow extends BoardRow { t: number }
+export interface PassView { top: PassRow[]; me: PassRow | null; total: number }
 
 /** A player's page, open to everyone who meets the name in the game. */
 export interface Profile {
@@ -63,7 +66,7 @@ export interface Profile {
   /** The viewer has already offered friendship. */
   sent?: boolean;
   cups: number; peak: number; /** Place among all ranked players, 0 without cups. */ place: number;
-  climb: number; lv: number; stars: number; wins: number;
+  climb: number; lv: number; stars: number; wins: number; /** The best climb can be watched. */ tp?: boolean;
 }
 
 export const COUNTDOWN = 3400;

@@ -31,7 +31,7 @@ button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
 .screen.clear { pointer-events: none; }
 .screen.clear > * { pointer-events: auto; }
 /* Hints and counters must never swallow a pull that starts on them. */
-.screen.clear > :is(.hud, .teach, .metres, .grow) { pointer-events: none; }
+.screen.clear > :is(.hud, .teach, .metres, .grow, .reel) { pointer-events: none; }
 .shade { background: rgba(8, 24, 31, .6); }
 .solid { background: linear-gradient(#17404a, #0e2832); }
 .center { justify-content: center; }
@@ -639,3 +639,17 @@ h3.row small { color: var(--dim); font-size: 14px; }
   .teach .hand { margin-bottom: 12px; }
 }
 @media (prefers-reduced-motion: reduce) { .logo span, .lv.now, #boot svg, .emotes button, #call .slash, #call .hero, .panel.quake, .panel.giggle, .panel.groove, .panel.spin, .panel.drowsy, .vault.jolt, .vault .halo, .perk.full img, .casket.have > img, .sonar i, .actor .body { animation: none; } }
+
+/* replays */
+.see { flex: none; width: 38px; height: 38px; margin: -5px -7px -5px 0; display: grid; place-content: center; border-radius: 50%; background: var(--blue-d); }
+.see svg { width: 19px; height: 19px; color: #fff; }
+.rank > small { margin: 0; white-space: nowrap; }
+.rank > span > svg { width: 17px; height: 17px; vertical-align: -3px; }
+#passes { display: grid; gap: inherit; }
+.facts4 .film { background: var(--blue-d); cursor: pointer; } .facts4 .film svg { color: #fff; }
+.chip.star { min-width: 0; padding: 4px 14px 4px 5px; } .chip.star b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .chip.star .mini { flex: none; width: 34px; height: 34px; }
+#rate { font-size: 17px; }
+.reel { position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 0 3px rgba(255, 255, 255, .16); }
+.reel i { position: absolute; left: 50%; bottom: calc(var(--bottom) + 26px); width: 13px; height: 13px; margin-left: -6px; border-radius: 50%; background: #ff4d5e; animation: ghost .8s ease-in-out infinite alternate; }
+.lead { display: flex; align-items: center; justify-content: center; gap: 12px; min-width: 0; } .lead h2 { margin: 0; }
+.peek { bottom: calc(var(--bottom) + 78px); } .peek[hidden] { display: none; }

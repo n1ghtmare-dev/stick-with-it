@@ -14,6 +14,7 @@ import { News } from './news.ts';
 import { Rooms } from './rooms.ts';
 import { Stories } from './stories.ts';
 import { Store } from './store.ts';
+import { Tapes, isSlot } from './tapes.ts';
 
 const env = process.env, dir = env.DATA_DIR ?? './data', port = Number(env.PORT ?? 8017), agentKey = env.AGENT_KEY ?? '';
 const MAX_SESSIONS = 2000, RATE = 90, LINGER = 5000;
@@ -43,7 +44,7 @@ function isAgent(q: IncomingMessage) {
   return !!agentKey && a.length === b.length && timingSafeEqual(a, b);
 }
 
-const stories = new Stories(), board = new Board(store);
+const stories = new Stories(), tapes = new Tapes(join(dir, 'tapes')), board = new Board(store, tapes);
 const rooms = new Rooms({
   store, token: env.BOT_TOKEN ?? '', challenge,
   note: (kind, to, name) => { const u = store.data.users[to]; if (u) void ask({ note: kind, to, from: name, ru: u.lang === 'ru' }, 60_000); },
@@ -91,9 +92,9 @@ async function binary(q: IncomingMessage, limit: number): Promise<Buffer> {
   for await (const c of q) { size += (c as Buffer).length; if (size > limit) throw new Error('too large'); parts.push(c as Buffer); }
   return Buffer.concat(parts);
 }
-async function body(q: IncomingMessage): Promise<unknown> {
+async function body(q: IncomingMessage, limit = 8192): Promise<unknown> {
   let s = '';
-  for await (const c of q) { s += c; if (s.length > 8192) throw new Error('too large'); }
+  for await (const c of q) { s += c; if (s.length > limit) throw new Error('too large'); }
   return JSON.parse(s);
 }
 const json = (r: ServerResponse, code: number, v: unknown = {}) => { r.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(v)); };
@@ -108,7 +109,7 @@ async function handle(q: IncomingMessage, r: ServerResponse) {
     const m = await body(q) as { op: string; id: string; name: string; lang: string; src: string; start?: string; n: number; ok: boolean };
     if (m.op === 'admin' && /^\d{1,16}$/.test(String(m.id))) store.setAdmin(String(m.id));
     if (m.op === 'touch') store.touch(String(m.id), String(m.name), String(m.lang), String(m.src), rooms.inviter(String(m.start ?? '')));
-    if (m.op === 'forget') { rooms.kick(String(m.id)); store.forget(String(m.id)); }
+    if (m.op === 'forget') { rooms.kick(String(m.id)); tapes.forget(store.keyOf(String(m.id))); store.forget(String(m.id)); }
     if (m.op === 'ack') pending.get(m.n)?.(!!m.ok);
     return json(r, 200, m.op === 'stats' ? store.stats() : {});
   }
@@ -126,7 +127,7 @@ async function handle(q: IncomingMessage, r: ServerResponse) {
     const p = player(q);
     if (!p) return json(r, 403);
     const id = String(p.id);
-    rooms.kick(id); stories.forget(id); store.forget(id);
+    rooms.kick(id); stories.forget(id); tapes.forget(store.keyOf(id)); store.forget(id);
     return json(r, 200);
   }
   if (path === '/admin' && !post) {
@@ -141,15 +142,28 @@ async function handle(q: IncomingMessage, r: ServerResponse) {
   }
   if (path === '/profile' && !post) {
     const id = store.byKey(u.searchParams.get('k') ?? '');
-    return id ? json(r, 200, store.profile(id, String(player(q)?.id ?? ''), rooms.isOnline(id))) : json(r, 404);
+    return id ? json(r, 200, { ...store.profile(id, String(player(q)?.id ?? ''), rooms.isOnline(id)), ...(tapes.has(store.keyOf(id), 'c') ? { tp: true } : {}) }) : json(r, 404);
+  }
+  if (path === '/tape' && !post) {
+    const k = u.searchParams.get('k') ?? '', slot = u.searchParams.get('s') ?? '', t = store.byKey(k) && isSlot(slot) ? await tapes.read(k, slot) : null;
+    return t ? json(r, 200, { t }) : json(r, 404);
+  }
+  if (path === '/passes' && !post) return json(r, 200, board.passes(Math.floor(Number(u.searchParams.get('n')) || 0), String(player(q)?.id ?? '')));
+  if (path === '/pass' && post) {
+    const p = player(q);
+    if (!p) return json(r, 403);
+    const id = String(p.id), m = await body(q, 24_000) as { t?: unknown };
+    store.touch(id, cleanName(p.first_name), p.language_code ?? 'en', sourceOf(p.start), rooms.inviter(p.start));
+    const n = await board.pass(id, String(m?.t ?? ''));
+    return n === null ? json(r, 400) : json(r, 200, board.passes(n, id));
   }
   if ((path === '/run' || path === '/score') && post) {
     const p = player(q);
     if (!p) return json(r, 403);
-    const id = String(p.id), m = await body(q) as { day?: number; id?: string; m?: number }, day = Math.floor(Number(m?.day) || 0);
+    const id = String(p.id), m = await body(q, 24_000) as { day?: number; id?: string; m?: number; t?: string }, day = Math.floor(Number(m?.day) || 0);
     store.touch(id, cleanName(p.first_name), p.language_code ?? 'en', sourceOf(p.start), rooms.inviter(p.start));
     if (path === '/run') { const run = board.open(id, day); return run ? json(r, 200, { id: run }) : json(r, 400); }
-    if (!board.submit(id, String(m?.id), Number(m?.m))) return json(r, 400);
+    if (!board.submit(id, String(m?.id), Number(m?.m), Date.now(), typeof m?.t === 'string' ? m.t : '')) return json(r, 400);
     return json(r, 200, board.view(day ? 'day' : 'climb', day, id, false));
   }
   if (path === '/story' && post) {
