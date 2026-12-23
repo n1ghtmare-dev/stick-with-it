@@ -652,4 +652,3 @@ h3.row small { color: var(--dim); font-size: 14px; }
 .reel { position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 0 3px rgba(255, 255, 255, .16); }
 .reel i { position: absolute; left: 50%; bottom: calc(var(--bottom) + 26px); width: 13px; height: 13px; margin-left: -6px; border-radius: 50%; background: #ff4d5e; animation: ghost .8s ease-in-out infinite alternate; }
 .lead { display: flex; align-items: center; justify-content: center; gap: 12px; min-width: 0; } .lead h2 { margin: 0; }
-.peek { bottom: calc(var(--bottom) + 78px); } .peek[hidden] { display: none; }

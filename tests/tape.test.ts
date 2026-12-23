@@ -8,7 +8,7 @@ import { Store } from '../server/store.ts';
 import { Tapes } from '../server/tapes.ts';
 import { rng } from '../src/core/math.ts';
 import { Climb, dailySeed } from '../src/game/climb.ts';
-import { HINTS } from '../src/game/hints.ts';
+import { HINTS } from './hints.ts';
 import { LEVELS } from '../src/game/levels.ts';
 import { PARS } from '../src/game/pars.ts';
 import { judge, openLevel, pack, shoot, toShot, unpack } from '../src/game/tape.ts';
@@ -47,14 +47,14 @@ test('tapes survive packing; broken and foreign ones are refused', () => {
   for (const bad of [null, 5, '', 'x', s.replace(/^\d+/, '999'), s.slice(0, -2), s + '!', s.replace('.c.', '.l.'), pack({ ...q, end: 50 }), s + 'A'.repeat(30000)]) assert.equal(unpack(bad), null, String(bad).slice(0, 40));
 });
 
-test('hints lead through every level', async () => {
+test('known passages still finish every level', async () => {
   assert.equal(HINTS.length, LEVELS.length);
   for (const [i, h] of HINTS.entries()) {
     const q = unpack(h);
     assert.ok(q?.kind === 'l' && q.n === i, `level ${i + 1}`);
     const got = await judge(q);
     // Red here means that levels or physics have changed: raise TAPE in tape.ts and run `npm run solve -- --hints`.
-    assert.ok(got.won, `level ${i + 1} is not finished by its hint`);
+    assert.ok(got.won, `level ${i + 1} is not finished by its known passage`);
     assert.ok(got.launches <= PARS[i] + 3, `level ${i + 1}: ${got.launches}`);
   }
 });

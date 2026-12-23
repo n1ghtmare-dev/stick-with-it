@@ -17,7 +17,6 @@ import { ACHS, boxes, buyBox, checkAchievements, finishLevel, giftReady, openBox
 import type { Claim, Present } from '../game/store.ts';
 import { postStory } from '../platform/story.ts';
 import type { Card } from '../platform/story.ts';
-import { HINTS } from '../game/hints.ts';
 import { unpack } from '../game/tape.ts';
 import type { Tape } from '../game/tape.ts';
 import { appLink, askToWrite, canStory, closeApp, forgetMe, guardClose, openPage, haptic, inTelegram, initData, reportVisit, setBack, setHaptics, setRef, share, userLang } from '../platform/telegram.ts';
@@ -654,14 +653,13 @@ export class UI {
       back: out, again: () => this.theatre(tape, who, back), me: () => { this.film = null; setHaptics(save.set.vib); if (climb) this.climb(daily); else this.level(tape.n, false); },
     }, out);
   }
-  /** How others have finished a level, and a way for those who are stuck. */
+  /** How others have finished a level. */
   private passes(i: number, back: () => void) {
     if (this.g.mode === 'level') this.g.paused = true;
-    const again = () => this.passes(i, back), hint = unpack(HINTS[i]);
-    this.show(this.header(`${i + 1}. ${this.t(LEVELS[i].ru, LEVELS[i].en)}`) + `<div class="scroll ranks"><div class="ranks" id="passes"><p class="note">${this.t('Загрузка…', 'Loading…')}</p></div>
-      ${hint ? `<button class="item rank" data-a="hint"><b>?</b>${this.mini(['gold', '', ''])}<div>${this.t('Подсказка', 'Hint')}</div><span>${I.up}${hint.shots.length}</span><em class="see">${I.play}</em></button>` : ''}</div>
+    const again = () => this.passes(i, back);
+    this.show(this.header(`${i + 1}. ${this.t(LEVELS[i].ru, LEVELS[i].en)}`) + `<div class="scroll ranks"><div class="ranks" id="passes"><p class="note">${this.t('Загрузка…', 'Loading…')}</p></div></div>
       <div class="foot"><button class="btn blue wide" data-a="play">${I.play}${this.t('Играть', 'Play')}</button></div>`, 'solid', {
-      back, play: () => this.level(i, false), hint: () => this.theatre(hint!, { name: this.t('Подсказка', 'Hint'), look: ['gold', '', ''] }, again),
+      back, play: () => this.level(i, false),
     }, back);
     const box = document.getElementById('passes')!;
     const row = (r: PassRow) => {
@@ -1164,9 +1162,7 @@ export class UI {
       ${m === 'climb' ? `<div class="metres" style="top:calc(var(--top) + 66px)"><span id="hm">0</span><small>${this.daily ? this.t(TWISTS[this.day % TWISTS.length].ru, TWISTS[this.day % TWISTS.length].en) : ''}</small><div class="powers" id="pw"></div></div>` : ''}
       ${m === 'level' ? `<div class="opening"><small>${this.t('Уровень', 'Level')} ${this.g.level + 1}</small><b>${this.t(LEVELS[this.g.level].ru, LEVELS[this.g.level].en)}</b></div><p class="tapnote"></p>` : ''}
       ${teach ? `<div class="teach" id="teach"><i class="hand"></i>${this.t('Потяни назад и отпусти', 'Pull back and let go')}</div>` : ''}
-      <button class="btn teal skip" id="skip" data-a="skip" hidden style="display:none">${this.t('Пропустить уровень', 'Skip level')}</button>
-      ${m === 'level' ? `<button class="btn blue skip peek" id="peek" data-a="peek" hidden>${I.play}${this.t('Как пройти?', 'How to pass?')}</button>` : ''}`, 'clear hudscreen', {
-      peek: () => { const i = this.g.level; this.passes(i, this.toLevel(i)); },
+      <button class="btn teal skip" id="skip" data-a="skip" hidden style="display:none">${this.t('Пропустить уровень', 'Skip level')}</button>`, 'clear hudscreen', {
       pause: () => this.pause(), again: () => { this.g.restart(); this.scene(); },
       skip: () => { const i = this.g.level; if (!save.lv[i]) { save.lv[i] = [0, 0, 0]; persist(); } this.level(i + 1); },
     }, () => this.pause());
@@ -1193,9 +1189,8 @@ export class UI {
     h2.style.display = b ? '' : 'none';
     this.last = [a, b];
     if (s.launches > 0) { const t = document.getElementById('teach'); if (t) t.style.opacity = '0'; }
-    const skip = document.getElementById('skip')!, peek = document.getElementById('peek');
+    const skip = document.getElementById('skip')!;
     if (g.mode === 'level' && g.deaths >= 10 && !save.lv[g.level] && g.level < LEVELS.length - 1) { skip.hidden = false; skip.style.display = ''; }
-    if (peek && g.deaths >= 5 && !save.lv[g.level]) peek.hidden = false;
   }
   /** Metres and powers of a climb, launches of a replay. */
   private heights() {
