@@ -3,7 +3,7 @@ import { rng } from '../core/math.ts';
 
 export type Fx = 'none' | 'rainbow' | 'lava' | 'galaxy' | 'gold' | 'ghost' | 'melon' | 'toxic' | 'frost' | 'storm' | 'aurora' | 'void' | 'pearl' | 'neon' | 'tide';
 /** Where a thing comes from when money cannot buy it. */
-export type From = 'box' | 'ref' | 'rank';
+export type From = 'box' | 'ref' | 'rank' | 'league';
 interface Good { id: string; ru: string; en: string; price: number; from?: From }
 export interface Skin extends Good { a: number; b: number; fx: Fx }
 export interface Hat extends Good { w: number; dy: number }
@@ -61,6 +61,9 @@ export const HATS: Hat[] = [
   { id: 'unicorn', ru: 'Единорог', en: 'Unicorn', price: 0, from: 'box', w: 36, dy: 15 },
   { id: 'hearts', ru: 'Сердечки', en: 'Hearts', price: 0, from: 'ref', w: 50, dy: 12 },
   { id: 'coral', ru: 'Коралл', en: 'Coral crown', price: 0, from: 'rank', w: 52, dy: 10 },
+  { id: 'laurel1', ru: 'Лавры №1', en: 'Laurels #1', price: 0, from: 'league', w: 64, dy: 1 },
+  { id: 'laurel2', ru: 'Лавры №2', en: 'Laurels #2', price: 0, from: 'league', w: 64, dy: 1 },
+  { id: 'laurel3', ru: 'Лавры №3', en: 'Laurels #3', price: 0, from: 'league', w: 64, dy: 1 },
 ];
 export const TRAILS: Trail[] = [
   { id: '', ru: 'Обычный', en: 'Plain', price: 0 },
@@ -113,8 +116,8 @@ export interface Loot { drops: number; item: Ware | null }
 export function roll(kind: number, own: string[], dry: number, rnd: () => number = Math.random): Loot {
   const b = BOXES[kind], drops = Math.round(b.drops[0] + rnd() * (b.drops[1] - b.drops[0]));
   if (dry < PITY && rnd() >= b.item) return { drops, item: null };
-  // Things for friends and ranks stay special: chests never give them away.
-  const left = WARES.filter((w) => w.from !== 'ref' && w.from !== 'rank' && !own.includes(keyOf(w.shelf, w.id)));
+  // Things for friends, ranks and the league stay special: chests never give them away.
+  const left = WARES.filter((w) => (!w.from || w.from === 'box') && !own.includes(keyOf(w.shelf, w.id)));
   let r = rnd() * 100, want = 0;
   while (want < 3 && (r -= b.odds[want]) >= 0) want++;
   // Everything of that rarity is owned: take the closest one, a better one first.
@@ -144,5 +147,7 @@ export function dealsOf(day: number, own: string[]): { ware: Ware; price: number
 /** Chest for each day of a streak. */
 export const WEEK = [0, 0, 1, 0, 0, 1, 2];
 export const REF = { drops: 200, box: 1, /** Friends needed for a special thing. */ steps: [{ n: 3, key: 'hat:hearts' }, { n: 7, key: 'skin:neon' }], welcome: 150 };
+/** Prizes of the weekly league: first, second and third place. */
+export const LEAGUE: { drops: number; box: number; key: string }[] = [{ drops: 1000, box: 2, key: 'hat:laurel1' }, { drops: 600, box: 2, key: 'hat:laurel2' }, { drops: 300, box: 1, key: 'hat:laurel3' }];
 /** Reward for reaching a tier for the first time. */
 export const RANK_GIFTS: { box: number; key?: string }[] = [{ box: -1 }, { box: 0 }, { box: 1 }, { box: 1 }, { box: 1, key: 'hat:coral' }, { box: 2 }, { box: 2, key: 'skin:tide' }];

@@ -2,7 +2,8 @@
 import { createHash, createHmac, randomBytes, randomInt } from 'node:crypto';
 import type { AdminData } from '../src/admin/types.ts';
 import { cupsFor, rankName } from '../src/net/rank.ts';
-import type { Ask, Look, Profile, Refs } from '../src/net/protocol.ts';
+import type { Podium, Racer } from './league.ts';
+import type { Ask, Look, Profile, Refs, Won } from '../src/net/protocol.ts';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 
 export type Score = [metres: number, at: number];
@@ -22,7 +23,9 @@ export interface User { name: string; lang: 'ru' | 'en'; src: string; at: number
   /** Wants a message when somebody looks for a fight; when the last one was sent. */
   bell?: boolean; rung?: number;
   /** Best checked passages: level → launches, steps, when. */
-  way?: Record<string, [launches: number, ticks: number, at: number]> }
+  way?: Record<string, [launches: number, ticks: number, at: number]>;
+  /** Prize places in the weekly league; the game remembers which ones have been taken. */
+  won?: Won[] }
 export interface Progress { lv: number; stars: number; drops: number; jumps: number; pops: number }
 /** The owner thinks in Moscow days. */
 const ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -30,7 +33,7 @@ export const newCode = () => Array.from({ length: 6 }, () => ABC[randomInt(ABC.l
 /** Lets a player point at another one without learning the Telegram id. */
 const alias = (from: string, to: string) => createHash('sha256').update(`${from}>${to}`).digest('hex').slice(0, 12);
 export const dayOf = (ms: number) => Math.floor((ms + 3 * 3600_000) / 86400_000);
-interface Data { users: Record<string, User>; duels: number; /** Secret behind the profile keys. */ salt: string; /** Telegram id of the owner. */ admin?: string; /** New players the owner has not been told about yet. */ news: string[]; /** Duels and seconds played per day. */ log: Record<string, { d: number; t: number }>; /** Daily route results by day number. */ days: Record<string, Record<string, Score>> }
+interface Data { users: Record<string, User>; duels: number; /** Secret behind the profile keys. */ salt: string; /** Telegram id of the owner. */ admin?: string; /** New players the owner has not been told about yet. */ news: string[]; /** Duels and seconds played per day. */ log: Record<string, { d: number; t: number }>; /** Daily route results by day number. */ days: Record<string, Record<string, Score>>; /** Weekly league: week → player. Closed weeks leave only the podium. */ league: Record<string, Record<string, Racer>>; podium: Podium }
 
 export class Store {
   private file: string;
@@ -40,7 +43,7 @@ export class Store {
   private keys = new Map<string, string>(); private owners = new Map<string, string>();
   /** An invited newcomer has started to play. */
   onRef: (inviter: string, newcomer: string) => void = () => {};
-  data: Data = { users: {}, duels: 0, days: {}, log: {}, news: [], salt: '' };
+  data: Data = { users: {}, duels: 0, days: {}, log: {}, news: [], salt: '', league: {}, podium: { w: 0, top: [] } };
 
   constructor(file: string) {
     this.file = file;
@@ -192,7 +195,8 @@ export class Store {
       if (u.by === id) delete u.by;
       if (u.refs?.includes(id)) u.refs = u.refs.filter((r) => r !== id);
     }
-    for (const d of Object.values(days)) delete d[id];
+    for (const d of [...Object.values(days), ...Object.values(this.data.league)]) delete d[id];
+    this.data.podium.top = this.data.podium.top.filter((p) => p.id !== id);
     this.dirty = true;
     // A promise to delete should not wait for the next autosave.
     this.flush();
@@ -232,6 +236,8 @@ export class Store {
     return { users: all.length, fresh: all.filter((u) => u.at > day).length, active: all.filter((u) => u.seen > day).length, duels: this.data.duels, sources: [...by].sort((a, b) => b[1] - a[1]).slice(0, 30) };
   }
   told(ids: string[]) { const s = new Set(ids); this.data.news = this.data.news.filter((id) => !s.has(id)); this.dirty = true; }
+  /** Something in `data` was changed from outside: save it. */
+  touched() { this.dirty = true; }
   setAdmin(id: string) { this.data.admin = id; this.dirty = true; }
   /** Everything the owner's dashboard shows. */
   admin(online: (id: string) => boolean): AdminData {

@@ -128,7 +128,11 @@ export class GiftShow extends Show {
     this.info = info; this.done = done;
     party.pic('gem');
     sound.play('ignite');
-    if (!info.his) { this.later(350, () => this.load()); return; }
+    if (!info.his) {
+      if (info.drops) { this.later(200, () => this.root.classList.add('told')); this.later(420, () => this.pour()); }
+      this.later(info.drops ? 1700 : 350, () => this.load());
+      return;
+    }
     // The friend hurries in, the two bump into each other, and drops fly.
     const w = innerWidth;
     this.hop('.him', w * 0.75, 0, 820, 4);
@@ -152,9 +156,9 @@ export class GiftShow extends Show {
     for (let i = 0; i < (calm ? 8 : 22); i++) { const k = rnd(0, TAU), v = rnd(160, 520); g.add(g.emoji(any(['💖', '✨', '⭐'])), x, y, { vx: Math.cos(k) * v, vy: Math.sin(k) * v - 120, g: 480, vr: rnd(-6, 6), s0: 10, s1: rnd(22, 44), s2: 8, T: rnd(0.7, 1.3) }); }
   }
 
-  /** Drops rush out from between the friends and fly into the wallet. */
+  /** Drops rush out from between the friends, or from the winner, and fly into the wallet. */
   private pour() {
-    const g = this.g, a = this.at('.you'), b = this.at('.him'), x = (a.x + b.x) / 2, y = a.y - a.h * 0.2, chip = this.at('.chip'), home = { x: chip.x - chip.w / 2 + 20, y: chip.y }, n = 28;
+    const g = this.g, a = this.at('.you'), b = this.info.his ? this.at('.him') : a, x = (a.x + b.x) / 2, y = a.y - a.h * 0.2, chip = this.at('.chip'), home = { x: chip.x - chip.w / 2 + 20, y: chip.y }, n = 28;
     this.root.classList.add('paid');
     for (let i = 0; i < n; i++) this.later(i * 26, () => { const T = rnd(1, 1.4); g.add(g.pic('gem'), x + rnd(-20, 20), y, { vx: rnd(-330, 330), vy: -rnd(300, 760), g: 1100, vr: rnd(-5, 5), s0: 18, s1: rnd(34, 48), s2: 20, T, home }); this.later(T * 860, () => { sound.play('coin', i); if (i % 3 === 0) haptic('light'); }); });
     const out = this.$('.sum b'), wallet = this.$('.chip b'), t0 = performance.now() + 250, { drops, had } = this.info;

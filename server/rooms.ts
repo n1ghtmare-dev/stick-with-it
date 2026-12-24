@@ -110,7 +110,7 @@ export class Rooms {
   }
   private me(c: Client) {
     const { store } = this.d, u = store.data.users[c.id];
-    c.conn.send({ t: 'me', id: c.id, name: c.name, tg: c.tg, friends: this.friends(c.id), asks: store.asks(c.id), cups: u?.cups ?? 0, peak: u?.peak ?? 0, bell: !!u?.bell, refs: c.tg ? store.refs(c.id) : { code: '', by: '', list: [] } });
+    c.conn.send({ t: 'me', id: c.id, name: c.name, tg: c.tg, friends: this.friends(c.id), asks: store.asks(c.id), cups: u?.cups ?? 0, peak: u?.peak ?? 0, bell: !!u?.bell, refs: c.tg ? store.refs(c.id) : { code: '', by: '', list: [] }, ...(u?.won ? { won: u.won } : {}) });
   }
   private friends(id: string): Friend[] {
     const { users } = this.d.store.data;

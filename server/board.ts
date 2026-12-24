@@ -2,6 +2,8 @@
 import { randomBytes } from 'node:crypto';
 import { unpack } from '../src/game/tape.ts';
 import type { BoardKind, BoardRow, BoardView, PassRow, PassView } from '../src/net/protocol.ts';
+import { closeOf, weekOf } from '../src/net/league.ts';
+import { League } from './league.ts';
 import type { Store } from './store.ts';
 import type { Tapes } from './tapes.ts';
 
@@ -12,8 +14,9 @@ const utcDay = (now: number) => Math.floor(now / 86400000);
 export class Board {
   private store: Store;
   private tapes: Tapes | null;
+  readonly league: League;
   private runs = new Map<string, { user: string; at: number; day: number }>();
-  constructor(store: Store, tapes: Tapes | null = null) { this.store = store; this.tapes = tapes; }
+  constructor(store: Store, tapes: Tapes | null = null) { this.store = store; this.tapes = tapes; this.league = new League(store); }
 
   /** Opens a run; `day` is 0 for a free climb. Players live in different time zones, so neighbours of the UTC day are fine. */
   open(user: string, day: number, now = Date.now()): string {
@@ -32,19 +35,22 @@ export class Board {
     this.runs.delete(run);
     if (now - r.at > RUN_TTL || !Number.isInteger(metres) || metres < 1 || metres > ((now - r.at) / 1000) * MAX_SPEED + HEAD_START) return false;
     const fell = this.store.score(user, metres, r.day, now), slots = [...(fell.best ? ['c'] : []), ...(fell.day ? ['d' + r.day] : [])];
-    if (this.tapes && slots.length) {
+    if (this.tapes) {
       // The old tape shows another run now.
       for (const s of slots) this.tapes.drop(this.store.keyOf(user), s);
-      if (r.day) this.tapes.prune(r.day);
-      if (tape) this.done = this.keep(user, tape, metres, r.day, slots);
+      if (r.day && slots.length) this.tapes.prune(r.day);
+      if (tape && (slots.length || this.league.wants(user, r.day, metres, now))) this.done = this.keep(user, tape, metres, r.day, slots, now);
     }
     return true;
   }
-  private async keep(user: string, tape: string, metres: number, day: number, slots: string[]) {
+  private async keep(user: string, tape: string, metres: number, day: number, slots: string[], at: number) {
     const q = unpack(tape), t = this.tapes!, key = this.store.keyOf(user);
     if (q?.kind !== 'c' || q.n !== day) return;
+    // A crowd at the end of the week must not cost anybody a result.
+    for (let i = 0; t.full && i < 60; i++) await new Promise((ok) => setTimeout(ok, 2000));
     const got = await t.check(tape);
     if (got?.metres !== metres) { console.log('a tape does not match its result:', metres, got?.metres); return; }
+    this.league.add(user, day, metres, at);
     for (const s of slots) {
       // A better run, or a request to forget the player, may have come in the meantime.
       const u = this.store.data.users[user], now = s === 'c' ? u?.best : u && this.store.data.days[day]?.[user];
@@ -68,7 +74,8 @@ export class Board {
     return { top: all.slice(0, 30).map(row), me: at < 0 ? null : row(all[at], at), total: all.length };
   }
 
-  view(kind: BoardKind, day: number, user: string, friends: boolean): BoardView {
+  view(kind: BoardKind, day: number, user: string, friends: boolean, now = Date.now()): BoardView {
+    if (kind === 'week') return this.week(day, user, friends, now);
     const { users, days } = this.store.data, mine = users[user]?.friends ?? {}, today = days[day] ?? {};
     const value = (id: string): [number, number] => {
       const u = users[id];
@@ -80,5 +87,17 @@ export class Board {
     const row = (q: { id: string; v: [number, number] }, i: number): BoardRow => ({ k: this.store.keyOf(q.id), look: this.store.lookOf(q.id), n: i + 1, name: users[q.id].name, v: q.v[0], me: q.id === user, fr: !!mine[q.id], ...(kind !== 'rank' && this.tapes?.has(this.store.keyOf(q.id), kind === 'day' ? 'd' + day : 'c') ? { tp: true } : {}) });
     const at = all.findIndex((q) => q.id === user);
     return { top: all.slice(0, TOP).map(row), me: at < 0 ? null : row(all[at], at), total: all.length };
+  }
+  private week(day: number, user: string, friends: boolean, now: number): BoardView {
+    const { users, podium } = this.store.data, mine = users[user]?.friends ?? {}, w = weekOf(Math.abs(day - utcDay(now)) <= 1 ? day : utcDay(now));
+    const all = this.league.table(w).filter((q) => !friends || q.id === user || mine[q.id]), at = all.findIndex((q) => q.id === user);
+    const row = (q: (typeof all)[number], i: number): BoardRow => ({ k: this.store.keyOf(q.id), look: this.store.lookOf(q.id), n: i + 1, name: users[q.id].name, v: q.v[0], days: q.days, me: q.id === user, fr: !!mine[q.id] });
+    return {
+      top: all.slice(0, TOP).map(row), me: at < 0 ? null : row(all[at], at), total: all.length,
+      league: {
+        week: w, ends: closeOf(w), ...(this.league.counting(w) ? { wait: true } : {}), won: this.league.won(user),
+        past: podium.top.filter((p) => users[p.id]).map((p) => ({ k: this.store.keyOf(p.id), name: users[p.id].name, look: this.store.lookOf(p.id), v: p.v })),
+      },
+    };
   }
 }
