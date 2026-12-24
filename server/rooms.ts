@@ -16,6 +16,8 @@ export interface Deps {
   challenge(to: string, from: string, code: string, waiting?: boolean): Promise<boolean>;
   /** Messages nobody waits for: a friendship offer, an invited friend who has started to play, a call to fight. */
   note?(kind: Note, to: string, name: string): void;
+  /** Who has sent the challenge with this code. */
+  author?(code: string): string;
   /** Overridable timings for tests, ms. */
   grace?: number; pause?: number; countdown?: number;
 }
@@ -100,8 +102,9 @@ export class Rooms {
     for (const r of this.rooms.values()) if (r.call === id && r.seats[0]?.c) conn.send({ t: 'call', code: r.code, from: r.seats[0].p });
     return c;
   }
-  /** Who sent this link: a personal one or an invitation to a duel. */
+  /** Who sent this link: a personal one, an invitation to a duel or a challenge. */
   inviter(start = ''): string {
+    if (/^c_[A-Z0-9]{8}$/.test(start)) return this.d.author?.(start.slice(2)) ?? '';
     const m = /^([dr])_([A-Z0-9]{6})$/.exec(start);
     if (!m) return '';
     if (m[1] === 'r') return this.d.store.byCode(m[2]);

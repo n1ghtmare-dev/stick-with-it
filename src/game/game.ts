@@ -28,12 +28,13 @@ import type { PowerId } from './tower.ts';
 import { Climb, dailySeed } from './climb.ts';
 import { aimOf, openLevel, pack, shoot, toShot } from './tape.ts';
 import type { Shot, Tape } from './tape.ts';
+import { Ghost, headStart } from './ghost.ts';
 import { revive, worth } from './haven.ts';
 import type { Spot } from './haven.ts';
 import { CHUNK, METRE, Streamer, crystalPos, freeChunk, hasCrystal } from './worldgen.ts';
 
 /** Somebody's best height, a line across the tower. */
-export interface Mark { m: number; name: string; c: number; own?: boolean; /** Profile key, when the run can be watched. */ k?: string; look?: Look }
+export interface Mark { m: number; name: string; c: number; own?: boolean; /** Has to be beaten: reaching the same height is not enough. */ beat?: boolean; }
 export type Mode = 'menu' | 'level' | 'climb' | 'free' | 'duel';
 export { INK_COST };
 export interface Hooks {
@@ -57,8 +58,12 @@ export interface Hooks {
   botDead(metres: number, tick: number): void;
 }
 interface Rival { p: Player; skin: Skin; blob: Blob; name: LabelTex; x: number; y: number; m: number; size: number }
+/** A friend's played back climb next to the player. */
+interface Shade { run: Ghost; skin: Skin; hat: string; blob: Blob; name: LabelTex }
 interface LabelTex { l: Label; tex: WebGLTexture; w: number; h: number }
 const PULL = 150;
+const skinOf = (id?: string): Skin => SKINS.find((s) => s.id === id) ?? SKINS[0];
+const hatOf = (id?: string) => (id && HATS.some((h) => h.id === id) ? id : '');
 const REGIONS: [string, string][] = [['Каньон', 'Canyon'], ['Джунгли', 'Jungle'], ['Ледник', 'Glacier'], ['Фабрика', 'Factory'], ['Космос', 'Cosmos']];
 
 export class Game {
@@ -104,6 +109,7 @@ export class Game {
   private goo = 1e9; private climb: Climb | null = null;
   /** Launches of the run in progress, and the run that is being played back instead of the player. */
   private rec: Shot[] = []; private tick = 0; private tape: Tape | null = null; private next = 0; private actor: Look | null = null;
+  private ghost: Shade | null = null;
   /** Speed of the playback. */
   rate = 1;
   private marks: { l: LabelTex; m: Mark; done: number }[] = []; private icons: WebGLTexture[] = [];
@@ -145,6 +151,7 @@ export class Game {
     for (const b of this.sim.bodies) this.freeBody(b);
     for (const l of this.labels) this.gl.freeTexture(l.tex);
     if (this.rival) { this.gl.freeTexture(this.rival.name.tex); this.rival = null; }
+    this.dropGhost();
     for (const q of this.marks) this.gl.freeTexture(q.l.tex);
     this.marks = []; this.climb = null; this.powers = []; this.rec = []; this.tick = 0; this.tape = null; this.next = 0; this.actor = null; this.rate = 1;
     this.duel = null; this.brain = null; this.ink = 0; this.lead = null; this.pace = 1; this.popped = [false, false]; this.deadSeen = [0, 0]; this.glide.forEach((g) => { g.x = g.y = 0; });
@@ -154,6 +161,7 @@ export class Game {
     this.compass.on = false;
     this.intro = null; this.fx.trailLife = 0.3;
   }
+  private dropGhost() { if (this.ghost) { this.gl.freeTexture(this.ghost.name.tex); this.ghost = null; } }
   private freeBody(b: Body) { if (b.gfx) { this.gl.freeMesh(b.gfx as Mesh); b.gfx = undefined; } this.fx.forget(b); }
 
   private adopt(b: Builder) {
@@ -205,6 +213,15 @@ export class Game {
     for (; this.tick < skip; this.tick++) { if (this.climb) this.climb.step(); else this.sim.step(); this.sim.events.length = 0; }
     this.focus(); this.hooks.hud();
   }
+  /** A challenge: the player climbs the tower of the tape, and the friend's run climbs along as a ghost. */
+  playDare(q: Tape, who: { name: string; look: Look }, ghost = true) {
+    this.tower(q.n, q.seed);
+    if (ghost) this.ghost = { run: new Ghost(q), skin: skinOf(who.look?.[0]), hat: hatOf(who.look?.[1]), blob: new Blob(), name: this.makeLabel({ x: 0, y: 0, ru: who.name, en: who.name, size: 25, rot: 0 }) };
+    this.tick = headStart(q, this.climb!, this.ghost?.run ?? null);
+    this.focus(); this.hooks.hud();
+  }
+  /** Twist of the daily route that is being climbed, -1 for none. */
+  get twist(): number { return this.climb?.twist ?? -1; }
   get watching() { return !!this.tape; }
   /** The run so far as a tape; ends at the current step. */
   record(): string {
@@ -328,8 +345,8 @@ export class Game {
     this.stream!.sync(k);
   }
 
-  skin(): Skin { const id = this.stage?.skin ?? this.actor?.[0] ?? save.skin; return SKINS.find((s) => s.id === id) ?? SKINS[0]; }
-  private hat() { const id = this.stage?.hat ?? this.actor?.[1] ?? save.hat; return HATS.some((h) => h.id === id) ? id : ''; }
+  skin(): Skin { return skinOf(this.stage?.skin ?? this.actor?.[0] ?? save.skin); }
+  private hat() { return hatOf(this.stage?.hat ?? this.actor?.[1] ?? save.hat); }
   private trail() { return this.stage?.trail ?? this.actor?.[2] ?? save.trail; }
   private color() { return skinColors(this.skin(), this.time); }
 
@@ -423,6 +440,7 @@ export class Game {
       while (this.acc >= STEP) {
         if (this.tape) this.feed();
         if (this.climb) this.climb.step(); else s.step();
+        this.ghost?.run.step();
         this.tick++; this.acc -= STEP;
         if (s.events.length) this.flushEvents();
       }
@@ -463,6 +481,7 @@ export class Game {
     this.fx.update(g);
     this.modeUpdate(g);
     if (this.rival) this.duelUpdate(dt, this.rival);
+    if (this.ghost) this.ghostUpdate(dt, g, this.ghost);
     this.moveCamera(dt, x, y, aiming ? v : null);
     this.easeSky(1 - Math.exp(-1.6 * dt));
   }
@@ -558,6 +577,15 @@ export class Game {
     if (now - this.sentAt > 75) this.sendDuel(false);
   }
 
+  /** Quiet on purpose: no sounds, splashes or shaking from a run that is long over. */
+  private ghostUpdate(dt: number, g: number, h: Shade) {
+    const { run, blob } = h, s = run.climb.sim, k = run.done ? 1 : this.acc / STEP, x = lerp(s.ox, s.x, k), y = lerp(s.oy, s.y, k), held = !!(s.at || s.cannon);
+    blob.size = damp(blob.size, run.done ? 0 : s.cannon ? 0.62 : 1, run.done ? 9 : 16, dt);
+    if (run.done && blob.size < 0.02) { this.dropGhost(); return; }
+    blob.update(g + dt * 0.25, x, y, held ? 0 : s.vx, held ? 0 : s.vy, s.at ? { x: s.nx, y: s.ny } : null, null, s.at ? { x: Math.sin(this.time * 0.6 + 2), y: s.ny * 0.2 - 0.1 } : { x: s.vx, y: s.vy }, s.at ? 'idle' : s.vy > 900 ? 'scared' : 'fly');
+    this.fx.trailAt(x, y, !held && !run.done && Math.hypot(s.vx, s.vy) > 260, 1);
+  }
+
   private duelEvent(e: DuelEvent, r: Rival) {
     const d = this.duel!, fx = this.fx, mine = this.color(), his = skinColors(r.skin, this.time);
     switch (e.type) {
@@ -634,7 +662,7 @@ export class Game {
       this.goo = c.lava.y;
       if (now.length !== this.powers.length || now.some((q, i) => q.id !== this.powers[i].id || q.left !== this.powers[i].left)) { this.powers = now; this.hooks.hud(); }
       if (s.boost > 0) for (let i = 0; i < 3; i++) { this.fx.spark(s.x + (Math.random() - 0.5) * 30, s.y + 30, (Math.random() - 0.5) * 260, 500 + Math.random() * 300, Math.random() < 0.5 ? 0xffb03a : 0xff5a2a, 40); if (!i) this.fx.smoke(s.x, s.y + 40, 0, 160, 0xd8c8c0, 26); }
-      for (const q of this.marks) if (!q.done && !s.dead && this.metres >= q.m.m) {
+      for (const q of this.marks) if (!q.done && !s.dead && (q.m.beat ? this.metres > q.m.m : this.metres >= q.m.m)) {
         q.done = this.time; const c = q.m.own ? 0xffd257 : q.m.c, y = q.l.l.y;
         this.fx.ring(s.x, y, 260, c, 0.7); this.fx.burst(s.x, y, q.m.own ? 60 : 26, c, 760); sound.play(q.m.own ? 'win' : 'star', 1); haptic('success');
         if (q.m.own) this.cam.shake = 10;
@@ -859,6 +887,12 @@ export class Game {
       [d.f[d.side], d.f[1 - d.side]].forEach((f, i) => { if (f.safe > 0 && !f.dead) { const b = i ? rv.blob : this.blob; gl.sprite('ring', b.x, b.y, 84, 84, 0, rgba(0xffffff, Math.min(0.55, f.safe / 90))); } });
     }
     if (this.marks.length) this.drawMarks(seen, vr, cx, t);
+    const gh = this.ghost;
+    if (gh) {
+      const { x, y, size } = gh.blob;
+      this.fx.drawTrail(gl, skinColors(gh.skin, t)[0], R * 0.55, 1, '', 0.45);
+      if (seen(x, y, 120)) { gh.blob.draw(gl, gh.skin, gh.hat, false, 0.4); gl.image(gh.name.tex, x, y - 66, gh.name.w, gh.name.h, 0, rgba(0xffffff, 0.5 * Math.min(1, size))); }
+    }
     this.fx.drawTrail(gl, ca, R * (this.intro ? 1.5 : 0.8), 0, this.trail());
     if ((this.aim || this.tape) && this.av.p > 0 && s.canLaunch() && !s.cannon) this.drawAim(ca);
     this.blob.draw(gl, this.skin(), this.hat(), s.charge > 0 && !s.at && !s.cannon);
@@ -979,17 +1013,18 @@ export class Game {
   private overlay(s: Sim, cx: number, cy: number, zoom: number) {
     const gl = this.gl, u = this.sharp.scale;
     gl.setView(gl.w / 2, gl.h / 2, 1, 0);
-    let tx = 0, ty = 0, hex = 0xffd257, on = false;
+    let tx = 0, ty = 0, hex = 0xffd257, on = false, al = 1;
     if (this.mode === 'level' && s.goal && !s.won) { tx = s.goal.x; ty = s.goal.y; on = true; }
     else if (this.rival && this.rival.size > 0) { tx = this.rival.x; ty = this.rival.y; hex = skinColors(this.rival.skin, this.time)[0]; on = true; }
+    else if (this.ghost && !this.ghost.run.done) { tx = this.ghost.blob.x; ty = this.ghost.blob.y; hex = skinColors(this.ghost.skin, this.time)[0]; on = true; al = 0.6; }
     else if (this.mode === 'free' && this.compass.on) { tx = s.x + Math.cos(this.compass.a) * this.compass.d; ty = s.y + Math.sin(this.compass.a) * this.compass.d; hex = 0xff7bf2; on = true; }
     if (on) {
       const x = (tx - cx) * zoom, y = (ty - cy) * zoom, mx = gl.w / 2 - 34 * u, top = gl.h / 2 - 104 * u, bot = gl.h / 2 - 40 * u, my = y < 0 ? top : bot;
       if (Math.abs(x) > mx || Math.abs(y) > my) {
         const q = Math.min(mx / Math.abs(x || 1), my / Math.abs(y || 1)), a = Math.atan2(y, x), p = 1 + Math.sin(this.time * 4) * 0.08;
         const X = gl.w / 2 + x * q, Y = gl.h / 2 + y * q;
-        gl.sprite('dot', X, Y, 38 * u * p, 38 * u * p, 0, rgba(0x0b1c26, 0.6));
-        gl.sprite('head', X + Math.cos(a) * 2 * u, Y + Math.sin(a) * 2 * u, 18 * u, 18 * u, a, rgba(hex));
+        gl.sprite('dot', X, Y, 38 * u * p, 38 * u * p, 0, rgba(0x0b1c26, 0.6 * al));
+        gl.sprite('head', X + Math.cos(a) * 2 * u, Y + Math.sin(a) * 2 * u, 18 * u, 18 * u, a, rgba(hex, al));
       }
     }
     const v = this.climb?.lava;

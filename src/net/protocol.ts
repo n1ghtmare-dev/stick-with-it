@@ -74,6 +74,9 @@ export interface Profile {
   climb: number; lv: number; stars: number; wins: number; /** The best climb can be watched. */ tp?: boolean;
 }
 
+/** A challenge: somebody's checked climb, to be watched and beaten in the same tower. Its link carries `c_<code>`. */
+export interface DareView { /** The tape. */ t: string; m: number; name: string; look: Look; /** The viewer's own one. */ me: boolean }
+
 export const COUNTDOWN = 3400;
 /** The first round against a stranger starts with an introduction. */
 export const MEETING = 5800;

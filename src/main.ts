@@ -16,8 +16,8 @@ async function start() {
   reportVisit(progress(), true);
   // Newcomers land straight in the first level: the fastest way to explain the game is to play it.
   // An invitation wins over everything: somebody is waiting.
-  const q = new URLSearchParams(location.search), room = q.get('room') ?? /^d_([A-Z0-9]{6})$/.exec(startParam())?.[1] ?? '';
-  if (room || q.has('duel')) { game.playMenu(); ui.duel(room); if (!room && q.get('duel') === 'find') ui.seek(); } else if (save.lv.length) { ui.menu(); if (q.has('gift')) ui.crew(); } else ui.level(0);
+  const q = new URLSearchParams(location.search), room = q.get('room') ?? /^d_([A-Z0-9]{6})$/.exec(startParam())?.[1] ?? '', dare = q.get('dare') ?? /^c_([A-Z0-9]{8})$/.exec(startParam())?.[1] ?? '';
+  if (room || q.has('duel')) { game.playMenu(); ui.duel(room); if (!room && q.get('duel') === 'find') ui.seek(); } else if (dare) { game.playMenu(); void ui.dare(dare); } else if (save.lv.length) { ui.menu(); if (q.has('gift')) ui.crew(); } else ui.level(0);
   const loop = (now: number) => { requestAnimationFrame(loop); game.frame(now); };
   requestAnimationFrame(loop);
   window.boot?.done();

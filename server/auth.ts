@@ -15,7 +15,7 @@ export function verifyInit(init: string, token: string, now = Date.now() / 1000)
   try { const u = JSON.parse(q.get('user') ?? '') as TgUser; return Number.isSafeInteger(u.id) ? { ...u, start: q.get('start_param') ?? '' } : null; } catch { return null; }
 }
 
-/** Traffic source from a startapp parameter; duel invitations and personal links count as friends. */
-export const sourceOf = (start = '') => (/^[dr]_[A-Z0-9]{6}$/.test(start) ? 'friend' : /^[a-z0-9-]{1,24}$/.test(start) ? start : 'app');
+/** Traffic source from a startapp parameter; duel invitations, personal links and challenges count as friends. */
+export const sourceOf = (start = '') => (/^([dr]_[A-Z0-9]{6}|c_[A-Z0-9]{8})$/.test(start) ? 'friend' : /^[a-z0-9-]{1,24}$/.test(start) ? start : 'app');
 
 export const cleanName = (s: string) => String(s).replace(/[\p{C}<>&]/gu, '').trim().slice(0, 24) || '???';

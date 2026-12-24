@@ -143,7 +143,7 @@ svg .f { fill: currentColor; stroke: none; }
 .powers span { display: flex; align-items: center; gap: 5px; height: 32px; padding: 0 10px; border-radius: 16px; background: rgba(6, 22, 29, .72); color: #9beaff; animation: pop .35s backwards; }
 .powers svg { width: 18px; height: 18px; } .powers b:empty { display: none; }
 .powers .wings { color: #d3b5ff; } .powers .magnet { color: #ff96a2; } .powers .double { color: var(--gold); }
-.aim { margin: 0; text-align: center; } .aim b { color: var(--gold); }
+.aim { margin: 0; text-align: center; overflow-wrap: anywhere; } .aim b { color: var(--gold); }
 .skip { position: absolute; left: 50%; bottom: calc(var(--bottom) + 22px); translate: -50% 0; pointer-events: auto; white-space: nowrap; font-size: 17px; min-height: 46px; }
 .teach { position: absolute; left: 0; right: 0; bottom: calc(var(--bottom) + 13vh); text-align: center; font-size: 21px; transition: opacity .4s; text-shadow: 0 2px 7px rgba(0, 0, 0, .5); }
 .teach .hand { display: block; width: 46px; height: 46px; margin: 0 auto 58px; border-radius: 50%; border: 4px solid #fff; background: rgba(255, 255, 255, .3); animation: pull 1.9s ease-in-out infinite; }
@@ -668,4 +668,9 @@ h3.row small { color: var(--dim); font-size: 14px; }
 #rate { font-size: 17px; }
 .reel { position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 0 3px rgba(255, 255, 255, .16); }
 .reel i { position: absolute; left: 50%; bottom: calc(var(--bottom) + 26px); width: 13px; height: 13px; margin-left: -6px; border-radius: 50%; background: #ff4d5e; animation: ghost .8s ease-in-out infinite alternate; }
+.beat { position: absolute; left: 50%; translate: -50% 0; bottom: calc(var(--bottom) + 22px); width: calc(100% - 32px); max-width: 360px; } .beat + .reel i { bottom: calc(var(--bottom) + 100px); }
+.panel.dared .note { padding: 0; }
+@media (max-width: 370px) { .panel.dared .pair svg { display: none; } }
+@media (max-height: 700px) and (orientation: portrait) { .panel.dared { gap: 12px; padding: 16px 20px 18px; } .panel.dared .huge { font-size: 54px; } .panel.dared .btn.big { min-height: 60px; } }
+@media (orientation: landscape) and (max-height: 560px) { .panel.dared { gap: 7px; padding: 11px 20px 14px; } .panel.dared > :is(.aim, .note) { grid-column: 1 / -1; } }
 .lead { display: flex; align-items: center; justify-content: center; gap: 12px; min-width: 0; } .lead h2 { margin: 0; }
