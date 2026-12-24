@@ -21,7 +21,8 @@ import type { DuelEvent } from './duel.ts';
 import { Intro, LAND, POP } from './intro.ts';
 import { R, STEP, Sim, laserOn } from './sim.ts';
 import type { Body, SimEvent, Snapshot } from './sim.ts';
-import { persist, save } from './store.ts';
+import { earn, persist, save } from './store.ts';
+import type { Present } from './store.ts';
 import { POWERS, ZONE } from './tower.ts';
 import type { PowerId } from './tower.ts';
 import { Climb, dailySeed } from './climb.ts';
@@ -44,7 +45,10 @@ export interface Hooks {
   toast(ru: string, en: string): void;
   /** The opening flight has begun or ended. */
   scene(): void;
-  crystal(count: number): void;
+  /** `paid` is what the crystal has really brought. */
+  crystal(count: number, paid: number): void;
+  /** The jar of the day is full. */
+  full(p: Present): void;
   /** A played back run is over. */
   tapeEnd(): void;
   /** Duel traffic to the rival. */
@@ -276,8 +280,7 @@ export class Game {
     this.clearWorld();
     this.mode = 'free';
     this.sim = new Sim(); this.sim.air = 1;
-    const taken = new Set(save.free.cr);
-    this.stream = new Streamer(this.sim, (k) => { const [x, y] = k.split(',').map(Number), c = freeChunk(x, y, taken); this.adopt(c); return c; });
+    this.stream = new Streamer(this.sim, (k) => { const [x, y] = k.split(',').map(Number), c = freeChunk(x, y, new Set(save.free.cr)); this.adopt(c); return c; });
     this.stream.onDrop = (c) => this.unload(c);
     this.safe = save.free.x || save.free.y ? { x: save.free.x, y: save.free.y } : { x: 0, y: -110 };
     this.falls = 0; this.comeBack();
@@ -669,6 +672,8 @@ export class Game {
     s.launch(Math.cos(a), Math.sin(a), s.at !== home ? 1 : this.stage ? 0.24 + Math.random() * 0.1 : 0.12 + Math.random() * 0.16);
   }
 
+  /** Drops of the open world go through the jar of the day; returns what was really paid. */
+  private pay(n: number) { const { paid, full } = earn(n); if (full) { persist(); this.hooks.full(full); } return paid; }
   private flushEvents() { const e = this.sim.events; for (let i = 0; i < e.length; i++) this.onEvent(e[i]); e.length = 0; }
 
   private onEvent(e: SimEvent) {
@@ -686,7 +691,7 @@ export class Game {
       case 'launch': this.blob.kick(e.nx, e.ny, -220); fx.splash(e.x - e.nx * 16, e.y - e.ny * 16, -e.nx, -e.ny, 200 + e.v * 0.32, 12, a, 0.9); play('launch', e.v / 1180); if (!quiet) haptic('soft'); break;
       case 'air': this.blob.kick(e.nx, e.ny, -260); fx.ring(e.x, e.y, 90, 0x7df6ff, 0.35); fx.splash(e.x, e.y, -e.nx, -e.ny, 520, 14, a, 0.8); play('air'); haptic('medium'); break;
       case 'bounce': this.blob.kick(e.nx, e.ny, 420); fx.ring(e.x, e.y, 90, 0xff8ac6, 0.4); fx.splash(e.x, e.y, e.nx, e.ny, 420, 10, a); if (e.body) e.body.tm = 0.5; play('bounce'); haptic('rigid'); break;
-      case 'gem': fx.burst(e.x, e.y, 14, 0xffc933); fx.ring(e.x, e.y, 60, 0xffe07a, 0.35); if (!this.tape) save.stat.gems++; if (this.mode === 'free') save.drops++; play('gem'); haptic('light'); this.hooks.hud(); break;
+      case 'gem': fx.burst(e.x, e.y, 14, 0xffc933); fx.ring(e.x, e.y, 60, 0xffe07a, 0.35); if (!this.tape) save.stat.gems++; if (this.mode === 'free') this.pay(1); play('gem'); haptic('light'); this.hooks.hud(); break;
       case 'power': {
         const q = POWERS[e.id ?? 0];
         fx.ring(e.x, e.y, 240, q.c, 0.7); fx.burst(e.x, e.y, 40, q.c, 700); this.cam.shake = 8; play('orb'); play('reveal', 1); haptic('success'); if (q.id === 'freeze') play('freeze'); this.hooks.toast(q.ru, q.en); this.hooks.hud();
@@ -696,8 +701,8 @@ export class Game {
       case 'orb': fx.ring(e.x, e.y, 110, 0x7df6ff); fx.burst(e.x, e.y, 14, 0x3fe0ff); play('orb'); haptic('soft'); break;
       case 'crystal': {
         fx.burst(e.x, e.y, 46, 0xff6bf0, 720); fx.ring(e.x, e.y, 260, 0xff9bff, 0.8); this.cam.shake = 12; play('crystal'); haptic('success');
-        save.free.cr.push(`${Math.round(e.x / CHUNK)},${Math.round((e.y + 190) / CHUNK)}`); save.drops += 25; persist();
-        this.hooks.crystal(save.free.cr.length); this.hooks.hud();
+        save.free.cr.push(`${Math.round(e.x / CHUNK)},${Math.round((e.y + 190) / CHUNK)}`); const paid = this.pay(25); persist();
+        this.hooks.crystal(save.free.cr.length, paid); this.hooks.hud();
         break;
       }
       case 'die':
