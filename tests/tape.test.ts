@@ -25,7 +25,7 @@ function play(day: number, seed: number, dice: number) {
     if (shoot(s, q)) shots.push(q);
     wait = s.at || s.cannon ? 30 + r() * 90 : 20 + r() * 30;
   }
-  return { c, tape: pack({ kind: 'c', n: day, seed, end: c.tick, shots }) };
+  return { c, tape: pack({ kind: 'c', n: day, seed, end: c.tick, shots, fair: c.fair }) };
 }
 /** The best of many careless runs. */
 const good = (day: number, seed: number, n = 60) => Array.from({ length: n }, (_, i) => play(day, seed, i + 1)).sort((a, b) => b.c.metres - a.c.metres)[0];
@@ -43,6 +43,7 @@ test('a played back climb ends exactly like the real one', async () => {
 test('tapes survive packing; broken and foreign ones are refused', () => {
   const q = { kind: 'c' as const, n: 20810, seed: 987654321, end: 100000, shots: [{ t: 0, a: 0, p: 0 }, { t: 127, a: 65535, p: 255 }, { t: 128, a: 1, p: 7 }, { t: 90000, a: 40000, p: 128 }] };
   for (let n = 0; n <= 4; n++) assert.deepEqual(unpack(pack({ ...q, shots: q.shots.slice(0, n) })), { ...q, shots: q.shots.slice(0, n) });
+  assert.deepEqual(unpack(pack({ ...q, fair: true })), { ...q, fair: true });
   const s = pack(q);
   for (const bad of [null, 5, '', 'x', s.replace(/^\d+/, '999'), s.slice(0, -2), s + '!', s.replace('.c.', '.l.'), pack({ ...q, end: 50 }), s + 'A'.repeat(30000)]) assert.equal(unpack(bad), null, String(bad).slice(0, 40));
 });
@@ -121,4 +122,18 @@ test('levels: the server plays the tape itself and keeps the best passage', asyn
   assert.deepEqual([v.total, v.top[0].name, v.me?.n, v.me?.v, v.me?.tp], [2, 'Аня', 2, q.shots.length, true]);
   assert.equal(await tapes.read(store.keyOf('1'), 'l2'), h);
   assert.equal(board.passes(3, '1').total, 0);
+});
+
+test('runs from before the rule about idle powers play back as they were', async () => {
+  // Picked runs that take a power the new rule would have swapped, on days of double drops.
+  for (const [day, k] of [[20109, 747], [20045, 1211], [20137, 394]]) {
+    const ends = [false, true].map((fair) => {
+      const c = new Climb(day, dailySeed(day), undefined, undefined, fair), s = c.sim, r = rng(k), shots: Shot[] = [];
+      let wait = 40;
+      for (; !s.dead && c.tick < 120 * 60; c.step(), s.events.length = 0) { if (--wait > 0) continue; const q = toShot(r() - 0.5 - s.x / 900, -0.4 - r(), 0.55 + r() * 0.45, c.tick); if (shoot(s, q)) shots.push(q); wait = 25 + r() * 70; }
+      return { c, tape: unpack(pack({ kind: 'c', n: day, seed: c.seed, end: c.tick, shots, fair }))! };
+    });
+    for (const { c, tape } of ends) { const got = await judge(tape); assert.deepEqual([got.metres, got.ticks], [c.metres, c.tick], `run ${k}`); }
+    assert.notEqual(ends[0].c.metres, ends[1].c.metres, 'the rule matters in this run');
+  }
 });

@@ -198,10 +198,10 @@ export class Game {
   }
 
   playClimb(daily: boolean, day: number) { this.tower(daily ? day : 0, daily ? dailySeed(day) : (Math.random() * 1e9) | 0); }
-  private tower(day: number, seed: number) {
+  private tower(day: number, seed: number, fair = true) {
     this.clearWorld();
     this.mode = 'climb'; this.daily = day > 0;
-    this.climb = new Climb(day, seed, (c) => this.adopt(c), (c) => this.unload(c));
+    this.climb = new Climb(day, seed, (c) => this.adopt(c), (c) => this.unload(c), fair);
     this.sim = this.climb.sim; this.stream = this.climb.stream;
     this.goo = this.climb.lava.y;
     this.setBiome(0, true); this.focus();
@@ -210,7 +210,7 @@ export class Game {
 
   /** Plays somebody's run back; `look` is what their blob wears. */
   playTape(q: Tape, look: Look) {
-    if (q.kind === 'c') this.tower(q.n, q.seed); else this.playLevel(q.n);
+    if (q.kind === 'c') this.tower(q.n, q.seed, !!q.fair); else this.playLevel(q.n);
     this.tape = q; this.actor = look; this.after = 0;
     // Nobody wants to watch a long look around before the first launch.
     const skip = (q.shots[0]?.t ?? 0) - 110;
@@ -230,7 +230,7 @@ export class Game {
   /** The run so far as a tape; ends at the current step. */
   record(): string {
     const c = this.climb;
-    return pack({ kind: c ? 'c' : 'l', n: c ? c.day : this.level, seed: c?.seed ?? 0, end: this.tick, shots: this.rec });
+    return pack({ kind: c ? 'c' : 'l', n: c ? c.day : this.level, seed: c?.seed ?? 0, end: this.tick, shots: this.rec, fair: c?.fair });
   }
   /** Launches of the played back run that are due now. */
   private feed() { const q = this.tape!; while (q.shots[this.next]?.t === this.tick) { shoot(this.sim, q.shots[this.next++]); this.flushEvents(); this.hooks.hud(); } }

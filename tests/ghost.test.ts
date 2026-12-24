@@ -18,7 +18,7 @@ function play(c: Climb, dice: number, look = 40, each = () => {}, see = (_: stri
     c.step(); s.events.length = 0;
     see(state(c));
   }
-  return unpack(pack({ kind: 'c', n: c.day, seed: c.seed, end: c.tick, shots }))!;
+  return unpack(pack({ kind: 'c', n: c.day, seed: c.seed, end: c.tick, shots, fair: c.fair }))!;
 }
 const state = ({ sim: s, lava, metres, tick }: Climb) => [tick, metres, s.x, s.y, s.vx, s.vy, s.gems, s.launches, s.shield, lava.y, lava.frozen, s.bodies.length, ...s.bodies.map((b) => b.x + b.y + b.a + +b.off)].join();
 /** Every kind of day and free climbs. */

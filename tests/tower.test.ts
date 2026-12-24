@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { Climb } from '../src/game/climb.ts';
+import { CLIMB_CHUNK } from '../src/game/plot.ts';
 import { STEP, Sim, closest } from '../src/game/sim.ts';
 import type { Body } from '../src/game/sim.ts';
 import { Lava, POWERS, cruise, towerChunk, zoneAt } from '../src/game/tower.ts';
@@ -70,4 +72,29 @@ test('the lava never outruns a player for good, erupts, rests and freezes', () =
   assert.ok(told >= 4);
   l.frozen = 2; const y = l.y; l.step(STEP, y - 500, 1000, false); assert.equal(l.y, y);
   l.rest(y - 500); assert.equal(l.y, y + 400);
+});
+
+test('no idle power is offered: a third shield, or double drops on their own day', () => {
+  const pairs = (c: Climb) => { const m = new Map<number, number[]>(); for (const p of c.sim.picks) if (p.kind === 'power' && !p.off) m.set(p.y, [...(m.get(p.y) ?? []), p.power!]); return [...m.values()]; };
+  const ids = (c: Climb) => pairs(c).flat().map((k) => POWERS[k].id), seen = new Set<string>();
+  let old = 0, one = 0;
+  for (let seed = 1; seed <= 40; seed++) for (const day of [0, 1]) {
+    for (const [fair, shields] of [[true, 2], [true, 1], [false, 2]] as const) {
+      const c = new Climb(day, seed, undefined, undefined, fair), s = c.sim;
+      s.shield = shields;
+      for (const chunk of [2, 6, 10]) {
+        // Carried up to the resting place; the lava has not started yet.
+        s.at = null; s.x = 500; s.y = s.oy = -chunk * CLIMB_CHUNK - 40; s.vx = s.vy = 0; s.shield = shields; c.step(); s.events.length = 0;
+        const got = pairs(c), all = ids(c);
+        assert.ok(got.length > 0);
+        if (!fair) { old += +all.includes('shield'); continue; }
+        for (const [a, b] of got) assert.ok(b !== undefined && a !== b, `two different powers, seed ${seed}`);
+        if (shields === 2) { assert.ok(!all.includes('shield'), `shield, seed ${seed}`); all.forEach((q) => seen.add(q)); } else one += +all.includes('shield');
+        if (day === 1) assert.ok(!all.includes('double'), `double, seed ${seed}`);
+      }
+    }
+  }
+  // Shields are still there for those who can use them, every other power takes its turn, old runs keep the old rule.
+  assert.ok(one > 20 && old > 20, `${one} ${old}`);
+  assert.deepEqual([...seen].sort(), ['boost', 'double', 'freeze', 'magnet', 'wings']);
 });
