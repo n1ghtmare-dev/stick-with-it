@@ -20,7 +20,7 @@ test('chests keep their promises', () => {
       assert.ok(l.drops >= b.drops[0] && l.drops <= b.drops[1]);
       if (!l.item) continue;
       items++;
-      assert.ok(l.item.from !== 'ref' && l.item.from !== 'rank' && b.odds[l.item.rarity] > 0);
+      assert.ok((!l.item.from || l.item.from === 'box') && b.odds[l.item.rarity] > 0);
     }
     assert.ok(Math.abs(items / 4000 - b.item) < 0.03, `${b.en}: ${items / 4000}`);
   });
@@ -30,7 +30,7 @@ test('chests keep their promises', () => {
 test('nothing drops twice, and a full wardrobe turns into drops', () => {
   const own: string[] = [], r = rng(3);
   for (let i = 0; i < 400; i++) { const { item } = roll(2, own, 0, r); if (!item) break; const k = keyOf(item.shelf, item.id); assert.ok(!own.includes(k)); own.push(k); }
-  assert.equal(own.length, WARES.filter((w) => w.from !== 'ref' && w.from !== 'rank').length);
+  assert.equal(own.length, WARES.filter((w) => !w.from || w.from === 'box').length);
   assert.ok(roll(2, own, 0, r).drops >= BOXES[2].drops[0] + BOXES[2].price * 0.6);
 });
 

@@ -34,7 +34,7 @@ export type ClientMsg = Relay
   | { t: 'again' } | { t: 'dead'; m: number; round: number; k: number };
 
 export type ServerMsg = Relay
-  | { t: 'me'; id: string; name: string; tg: boolean; friends: Friend[]; asks: Ask[]; cups: number; peak: number; bell: boolean; refs: Refs }
+  | { t: 'me'; id: string; name: string; tg: boolean; friends: Friend[]; asks: Ask[]; cups: number; peak: number; bell: boolean; refs: Refs; /** Prize places in the weekly league. */ won?: Won[] }
   | { t: 'friends'; friends: Friend[]; asks: Ask[] }
   /** rnd: a random rival; fr: already friends. */
   | { t: 'room'; code: string; you: number; players: Player[]; rnd?: boolean; fr?: boolean }
@@ -50,10 +50,15 @@ export type ServerMsg = Relay
   | { t: 'call'; code: string; from: Player } | { t: 'uncall'; code: string } | { t: 'declined'; late: boolean }
   | { t: 'err'; e: 'full' | 'gone' | 'auth' | 'wait' };
 
-/** Leaderboards: daily route, best climb, cups of random duels. Telegram ids never leave the server. */
-export type BoardKind = 'day' | 'climb' | 'rank';
-export interface BoardRow { /** Opaque key of the profile. */ k?: string; look?: Look; n: number; name: string; v: number; me: boolean; fr: boolean; /** The run can be watched. */ tp?: boolean }
-export interface BoardView { top: BoardRow[]; me: BoardRow | null; total: number }
+/** A prize place: number of the week, place 1..3, metres of the whole week. */
+export interface Won { w: number; n: number; v: number }
+/** What the weekly board shows around the table. */
+export interface LeagueView { week: number; /** When it closes, ms. */ ends: number; /** The week before is still being counted. */ wait?: boolean; /** Winners of the last closed week. */ past: { k: string; name: string; look: Look; v: number }[]; /** Own prize places. */ won: Won[] }
+
+/** Leaderboards: daily route, weekly league, best climb, cups of random duels. Telegram ids never leave the server. */
+export type BoardKind = 'day' | 'week' | 'climb' | 'rank';
+export interface BoardRow { /** Opaque key of the profile. */ k?: string; look?: Look; n: number; name: string; v: number; me: boolean; fr: boolean; /** The run can be watched. */ tp?: boolean; /** Weekly league: days with a result. */ days?: number }
+export interface BoardView { top: BoardRow[]; me: BoardRow | null; total: number; league?: LeagueView }
 /** Who has finished a level and how: `v` launches, `t` seconds. */
 export interface PassRow extends BoardRow { t: number }
 export interface PassView { top: PassRow[]; me: PassRow | null; total: number }

@@ -202,6 +202,21 @@ svg .f { fill: currentColor; stroke: none; }
 .chip.go svg { width: 19px; height: 19px; }
 .chip[hidden] { display: none; }
 
+.rank small { font-size: 13px; margin-top: 0; }
+.claim.trophy > div { white-space: normal; line-height: 1.15; } .league p.aim { margin: 0; color: #fff; font-size: 15px; } .league .aim b { color: var(--gold); }
+.league { display: grid; gap: 11px; padding: 14px 12px 12px; border-radius: var(--r-l); background: rgba(0, 0, 0, .2); }
+.league header { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 0 4px; } .league header small { color: var(--gold); font-size: 15px; white-space: nowrap; }
+.league p { color: var(--dim); font-size: 14px; text-align: center; line-height: 1.25; }
+.podium { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.podium > div { --m: var(--gold); position: relative; display: grid; justify-items: center; gap: 5px; padding: 13px 4px 8px; border-radius: var(--r-m); background: rgba(255, 255, 255, .07); box-shadow: inset 0 0 0 2px var(--m); }
+.podium .p2 { --m: #cfdde4; } .podium .p3 { --m: #e39a5f; }
+.podium b { position: absolute; top: -5px; left: -3px; width: 25px; height: 25px; display: grid; place-content: center; border-radius: 9px; background: var(--m); color: #3a2a08; font-size: 14px; }
+.podium img { height: 34px; max-width: 100%; object-fit: contain; } .podium .box { height: 40px; }
+.podium span { display: flex; align-items: center; gap: 4px; color: var(--gold); font-size: 16px; } .podium span img { height: 17px; }
+.past { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 12px; padding: 2px 6px 4px; font-size: 14px; } .past small { width: 100%; text-align: center; color: var(--dim); font-size: 13px; }
+.past button { display: flex; align-items: center; gap: 5px; min-height: 32px; max-width: 100%; } .past span { max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .past i { font-style: normal; color: var(--gold); white-space: nowrap; }
+.dock button { position: relative; } .dock i { position: absolute; top: 3px; right: calc(50% - 23px); width: 21px; height: 21px; display: grid; place-content: center; border-radius: 11px; background: #ff3355; border: 2px solid #fff; font: 700 13px/1 'Balsamiq Sans', sans-serif; color: #fff; }
+
 /* ── incoming challenge ── */
 #call { position: absolute; inset: 0; display: grid; place-items: center; padding: calc(var(--top) + 12px) 18px calc(var(--bottom) + 16px); pointer-events: auto; overflow: hidden; background: radial-gradient(circle at 50% 42%, #6b1f12e6, #14070be8 72%); animation: fade .16s; }
 #call[hidden] { display: none; }

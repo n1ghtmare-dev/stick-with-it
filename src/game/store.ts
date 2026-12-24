@@ -1,11 +1,11 @@
 /** Player progress: localStorage first, mirrored to Telegram CloudStorage and merged between devices. */
 import { cloudLoad, cloudSave } from '../platform/telegram.ts';
-import { BOXES, RANK_GIFTS, REF, WEEK, keyOf, roll } from './goods.ts';
+import { BOXES, LEAGUE, RANK_GIFTS, REF, WEEK, keyOf, roll } from './goods.ts';
 import type { Loot, Shelf } from './goods.ts';
 import { LEVELS, PER_WORLD } from './levels.ts';
 import { PARS } from './pars.ts';
 import { TIERS, rankOf } from '../net/rank.ts';
-import type { Look, Refs } from '../net/protocol.ts';
+import type { Look, Refs, Won } from '../net/protocol.ts';
 
 export interface Save {
   v: 1; ts: number;
@@ -180,7 +180,7 @@ export function progressGifts(): Present[] {
   return got;
 }
 /** A present for friends that waits until the player comes and takes it. */
-export interface Claim extends Present { id: string; kind: 'friend' | 'step' | 'welcome'; name: string; look: Look }
+export interface Claim extends Present { id: string; kind: 'friend' | 'step' | 'welcome' | 'league'; name: string; look: Look }
 const PLAIN: Look = ['drop', '', ''];
 /** Everything not taken yet: for coming by a friend's link, for each friend who plays, for several friends. */
 export function refClaims(r: Refs): Claim[] {
@@ -190,6 +190,8 @@ export function refClaims(r: Refs): Claim[] {
   for (const s of REF.steps) if (n >= s.n) out.push({ id: `rs${s.n}`, kind: 'step', name: '', look: PLAIN, ru: `Друзей в игре: ${s.n}`, en: `Friends in the game: ${s.n}`, drops: 0, box: -1, key: s.key });
   return out.filter((c) => !save.got.includes(c.id));
 }
+/** Prizes of the weekly league not taken yet. */
+export const leagueClaims = (won: Won[]): Claim[] => won.filter((q) => LEAGUE[q.n - 1] && !save.got.includes('lg' + q.w)).map((q) => ({ id: 'lg' + q.w, kind: 'league', name: '', look: PLAIN, ru: `${q.n} место в лиге недели`, en: `${['1st', '2nd', '3rd'][q.n - 1]} place in the weekly league`, ...LEAGUE[q.n - 1] }));
 /** Hands the present over. Saved before any animation, so closing the game loses nothing. */
 export function takeClaim(c: Claim): boolean {
   const ok = !!once(c.id, c);

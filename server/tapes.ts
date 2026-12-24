@@ -18,6 +18,8 @@ export class Tapes {
   private line: Promise<unknown> = Promise.resolve();
   private waiting = 0;
 
+  /** Too many tapes are waiting: new ones would be turned away. */
+  get full() { return this.waiting >= 20; }
   constructor(dir: string) {
     this.dir = dir;
     mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -43,7 +45,7 @@ export class Tapes {
   /** Plays the tape back; null when it is broken or the server is too busy. */
   check(tape: string): Promise<Outcome | null> {
     const q = unpack(tape);
-    if (!q || this.waiting >= 20 || (q.kind === 'c' && q.n && q.seed !== dailySeed(q.n))) return Promise.resolve(null);
+    if (!q || this.full || (q.kind === 'c' && q.n && q.seed !== dailySeed(q.n))) return Promise.resolve(null);
     this.waiting++;
     const job = this.line.then(() => judge(q, pause)).catch(() => null).finally(() => { this.waiting--; });
     this.line = job;

@@ -156,6 +156,23 @@ export class Atlas {
       }
     });
     place('hat_halo', 160, 60, (c) => { c.strokeStyle = '#ffe680'; c.lineWidth = 11; c.beginPath(); c.ellipse(80, 30, 66, 18, 0, 0, TAU); c.stroke(); c.strokeStyle = '#fffbe0'; c.lineWidth = 4; c.stroke(); });
+    // Prizes of the weekly league: two branches that meet over the forehead.
+    ([['#fff0a0', '#f0a51c', '#a8660a'], ['#ffffff', '#b9ccd8', '#6d8494'], ['#ffd0a0', '#d9803f', '#8a451a']] as const).forEach(([light, main, dark], i) => place('hat_laurel' + (i + 1), 180, 92, (c) => {
+      for (const s of [1, -1]) {
+        c.save(); c.translate(90, 0); c.scale(s, 1);
+        c.strokeStyle = dark; c.lineWidth = 6; c.lineCap = 'round'; c.beginPath(); c.moveTo(4, 40); c.quadraticCurveTo(50, 42, 76, 80); c.stroke();
+        for (let k = 0; k < 5; k++) for (const up of [0, 1]) {
+          const t = 0.94 - k * 0.2, x = 4 * (1 - t) ** 2 + 100 * t * (1 - t) + 76 * t * t, y = 40 * (1 - t) ** 2 + 84 * t * (1 - t) + 80 * t * t;
+          c.save(); c.translate(x, y); c.rotate(Math.PI + t * 0.75 + (up ? 0.75 : -0.6));
+          c.beginPath(); c.moveTo(0, 0); c.quadraticCurveTo(14, -13, up ? 34 : 27, 0); c.quadraticCurveTo(14, 13, 0, 0);
+          const g = c.createLinearGradient(0, -9, 0, 9); g.addColorStop(0, main); g.addColorStop(1, light);
+          c.fillStyle = g; c.fill(); c.strokeStyle = dark; c.lineWidth = 2; c.stroke(); c.restore();
+        }
+        c.restore();
+      }
+      c.fillStyle = '#ff4f6d'; c.strokeStyle = dark; c.lineWidth = 4; c.beginPath(); c.arc(90, 38, 10, 0, TAU); c.fill(); c.stroke();
+      c.fillStyle = '#ffffffb0'; c.beginPath(); c.arc(87, 35, 3, 0, TAU); c.fill();
+    }));
     place('hat_party', 110, 140, (c) => {
       c.fillStyle = '#8f5bff'; c.beginPath(); c.moveTo(55, 14); c.lineTo(100, 130); c.quadraticCurveTo(55, 146, 10, 130); c.closePath(); c.fill();
       c.save(); c.clip(); c.strokeStyle = '#ffd84a'; c.lineWidth = 12; for (let i = 0; i < 4; i++) { c.beginPath(); c.moveTo(0, 60 + i * 34); c.lineTo(110, 30 + i * 34); c.stroke(); } c.restore();

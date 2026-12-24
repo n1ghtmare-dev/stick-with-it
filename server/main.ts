@@ -45,6 +45,8 @@ function isAgent(q: IncomingMessage) {
 }
 
 const stories = new Stories(), tapes = new Tapes(join(dir, 'tapes')), board = new Board(store, tapes);
+board.league.settle();
+setInterval(() => board.league.settle(), 60_000);
 const rooms = new Rooms({
   store, token: env.BOT_TOKEN ?? '', challenge,
   note: (kind, to, name) => { const u = store.data.users[to]; if (u) void ask({ note: kind, to, from: name, ru: u.lang === 'ru' }, 60_000); },
@@ -137,7 +139,7 @@ async function handle(q: IncomingMessage, r: ServerResponse) {
   }
   if (path === '/board' && !post) {
     const kind = u.searchParams.get('b') as BoardKind;
-    if (!['day', 'climb', 'rank'].includes(kind)) return json(r, 400);
+    if (!['day', 'week', 'climb', 'rank'].includes(kind)) return json(r, 400);
     return json(r, 200, board.view(kind, Number(u.searchParams.get('day')) || 0, String(player(q)?.id ?? ''), u.searchParams.has('f')));
   }
   if (path === '/profile' && !post) {

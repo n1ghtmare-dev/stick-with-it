@@ -7,13 +7,13 @@ import { TWISTS } from '../game/tower.ts';
 import { closeRun, loadBoard, loadPasses, loadProfile, loadTape, openRun, sendPass } from '../net/board.ts';
 import { Link } from '../net/link.ts';
 import { PROTOCOL } from '../net/protocol.ts';
-import type { Ask, BoardKind, BoardRow, BoardView, ClientMsg, Friend, Look, PassRow, Player, Profile, Refs, ServerMsg } from '../net/protocol.ts';
+import type { Ask, BoardKind, BoardRow, BoardView, ClientMsg, Friend, Look, PassRow, LeagueView, Player, Profile, Refs, ServerMsg, Won } from '../net/protocol.ts';
 import { Practice } from '../net/practice.ts';
 import { TIERS, heightOf, rankName, rankOf } from '../net/rank.ts';
-import { BOXES, HATS, RANK_GIFTS, RARITY, REF, SKINS, TRAILS, WARES, WEEK, dealsOf, keyOf } from '../game/goods.ts';
+import { BOXES, HATS, LEAGUE, RANK_GIFTS, RARITY, REF, SKINS, TRAILS, WARES, WEEK, dealsOf, keyOf } from '../game/goods.ts';
 import type { Shelf, Ware } from '../game/goods.ts';
 import { LEVELS, PER_WORLD, WORLDS } from '../game/levels.ts';
-import { ACHS, airLesson, boxes, buyBox, checkAchievements, finishLevel, giftReady, openBox, owns, parOf, persist, progress, progressGifts, rankGifts, refClaims, refCount, save, starsOf, streakDay, takeClaim, takeGift, today, totalStars, unlocked, wipe } from '../game/store.ts';
+import { ACHS, airLesson, boxes, buyBox, checkAchievements, finishLevel, giftReady, leagueClaims, openBox, owns, parOf, persist, progress, progressGifts, rankGifts, refClaims, refCount, save, starsOf, streakDay, takeClaim, takeGift, today, totalStars, unlocked, wipe } from '../game/store.ts';
 import type { Claim, Present } from '../game/store.ts';
 import { postStory } from '../platform/story.ts';
 import type { Card } from '../platform/story.ts';
@@ -71,6 +71,8 @@ const WORLD_BG = ['#d98247', '#2f7560', '#4f9cc4', '#75486a', '#4f3c78'];
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 /** Look of the shop tiles for trails: colours of the streak and what flies in it. */
 const STREAK: Record<string, [string, string, string]> = { '': ['#35dcff', '#1178ff', '💧'], bubble: ['#d9f8ff', '#6fd3f0', '🔵'], leaf: ['#c9f26b', '#5a9c2c', '🍃'], snow: ['#ffffff', '#8cc8f0', '❄️'], star: ['#fff0a0', '#f0a020', '⭐'], heart: ['#ffb0c8', '#ff3d6e', '❤️'], fire: ['#ffd23c', '#ff3d1f', '🔥'], bolt: ['#fff7b8', '#ffb800', '⚡'], rainbow: ['#ff5d7a', '#5d7aff', '🌈'], gem: ['#ffec8a', '#e09a12', '💰'], comet: ['#ffffff', '#7a5cff', '☄️'] };
+/** Time left of a long wait: days and hours. */
+const daysLeft = (ms: number, ru: boolean) => { const h = Math.ceil(ms / 3600_000), d = Math.floor(h / 24); return d ? `${d} ${ru ? 'д' : 'd'}${h % 24 ? ` ${h % 24} ${ru ? 'ч' : 'h'}` : ''}` : hours(ms, ru); };
 const hours = (ms: number, ru: boolean) => { const m = Math.ceil(ms / 60000); return m > 90 ? `${Math.round(m / 60)} ${ru ? 'ч' : 'h'}` : `${m} ${ru ? 'мин' : 'min'}`; };
 type Tab = 'box' | Shelf;
 const hex = (n: number) => '#' + n.toString(16).padStart(6, '0');
@@ -89,9 +91,9 @@ export class UI {
   private friends: Friend[] | null = null;
   private room: { code: string; you: number; players: Player[]; live: boolean; round: number; over: boolean; rnd?: boolean; fr?: boolean } | null = null;
   private score: [number, number] = [0, 0];
-  private view: 'menu' | 'crew' | 'who' | 'lobby' | 'seek' | 'wait' | 'play' | 'end' | '' = '';
+  private view: 'menu' | 'crew' | 'week' | 'who' | 'lobby' | 'seek' | 'wait' | 'play' | 'end' | '' = '';
   /** What the server knows about the player. */
-  private me = { tg: false, bell: false, refs: { code: '', by: '', list: [] } as Refs };
+  private me = { tg: false, bell: false, refs: { code: '', by: '', list: [] } as Refs, won: [] as Won[] };
   private asks: Ask[] = [];
   /** Since when a random rival is being looked for, ms; 0 when not. */
   private seeking = 0; private seekers = 0; private nudged = 0;
@@ -99,6 +101,7 @@ export class UI {
   private spar: Practice | null = null;
   /** Friendship with the last rival. */
   private gifts = 0;
+  private prizes = 0;
   private pal: '' | 'sent' | 'wants' | 'both' = '';
   /** The scene on stage: a chest, a present, the rival's escape. */
   private vault: { tap?(): void; stop(): void } | null = null;
@@ -220,6 +223,8 @@ export class UI {
     if (n) { n.textContent = String(k); n.hidden = !k; n.closest('.perk')!.classList.toggle('full', k > 0); }
     const c = document.getElementById('claims'), q = refClaims(this.me.refs).length;
     if (c) { const p = c.closest('.perk')!; c.textContent = String(q); c.hidden = !q; p.classList.toggle('gifts', q > 0); p.querySelector('small')!.textContent = q ? this.t('Забери подарок!', 'Take your gift!') : this.t('Позвать друга', 'Invite'); }
+    const t = this.screen.querySelector<HTMLElement>('.dock [data-a=top]');
+    if (t) { t.querySelector('i')?.remove(); if (leagueClaims(this.me.won).length) t.insertAdjacentHTML('beforeend', '<i>!</i>'); }
   }
   private wallet() { return `<span class="chip">${GEM}${save.drops}</span>`; }
   private header(title: string) { return `<div class="bar"><button class="btn teal ico" data-a="back" aria-label="${this.t('Назад', 'Back')}">${I.back}</button><h2>${title}</h2>${this.wallet()}</div>`; }
@@ -249,7 +254,7 @@ export class UI {
         </nav>
       </div>`, 'clear', {
       duel: () => this.duel(), play: () => this.level(next), climb: () => this.climbMenu(), free: () => this.free(), levels: () => this.levels(),
-      top: () => this.board('day'), shop: () => this.shop('skin'), box: () => this.shop('box'), crew: () => this.crew(() => this.menu(false)), ach: () => this.ach(), set: () => this.settings(() => this.menu(false)),
+      top: () => this.board(leagueClaims(this.me.won).length ? 'week' : 'day'), shop: () => this.shop('skin'), box: () => this.shop('box'), crew: () => this.crew(() => this.menu(false)), ach: () => this.ach(), set: () => this.settings(() => this.menu(false)),
     }, null);
     this.view = 'menu';
     this.pocket(); this.radar(); this.presents(progressGifts());
@@ -324,15 +329,16 @@ export class UI {
   private price(w: Ware | undefined, own: boolean, on: boolean, deal?: number) {
     if (on) return `<span class="cost has">${this.t('надето', 'wearing')}</span>`;
     if (own) return `<span class="cost has">${this.t('надеть', 'wear')}</span>`;
-    if (w!.from) return `<span class="cost how">${w!.from === 'box' ? this.t('в сундуке', 'in chests') : w!.from === 'ref' ? this.t('за друзей', 'for friends') : this.t('за ранг', 'for a rank')}</span>`;
+    if (w!.from) return `<span class="cost how">${w!.from === 'box' ? this.t('в сундуке', 'in chests') : w!.from === 'ref' ? this.t('за друзей', 'for friends') : w!.from === 'league' ? this.t('в лиге', 'in the league') : this.t('за ранг', 'for a rank')}</span>`;
     return `<span class="cost">${GEM}${deal ? `<s>${w!.price}</s>${deal}` : w!.price}</span>`;
   }
   /** One clear action for the thing being tried on. */
   private buyButton(w: Ware, deal: number | undefined, acts: Record<string, () => void>, tab: Shelf) {
-    const cost = deal ?? w.price, lack = cost - save.drops, step = REF.steps.find((s) => s.key === keyOf(w.shelf, w.id)), tier = RANK_GIFTS.findIndex((r) => r.key === keyOf(w.shelf, w.id));
+    const cost = deal ?? w.price, lack = cost - save.drops, step = REF.steps.find((s) => s.key === keyOf(w.shelf, w.id)), tier = RANK_GIFTS.findIndex((r) => r.key === keyOf(w.shelf, w.id)), place = 1 + LEAGUE.findIndex((r) => r.key === keyOf(w.shelf, w.id));
     acts.buy = () => {
       if (w.from === 'box') { this.shop('box'); return; }
       if (w.from === 'ref') { this.crew(() => this.shop(tab, w.id)); return; }
+      if (w.from === 'league') { this.board('week'); return; }
       if (w.from === 'rank') { this.road(() => this.shop(tab, w.id)); return; }
       if (save.drops < cost) { sound.play('deny'); haptic('error'); this.crew(() => this.shop(tab, w.id)); this.toast(this.t(`Не хватает ${cost - save.drops}`, `${cost - save.drops} more needed`), GEM); return; }
       const y = this.screen.querySelector('.goods')!.scrollTop;
@@ -342,7 +348,7 @@ export class UI {
       const q = this.screen.querySelector('.window')!.getBoundingClientRect();
       this.party.cheer(q.left + q.width / 2, q.top + q.height * 0.6, RARITY[w.rarity].c);
     };
-    if (w.from) return `<button class="btn teal wide" data-a="buy">${w.from === 'box' ? `${I.box}${this.t('Только в сундуках', 'Only in chests')}` : w.from === 'ref' ? `${I.crew}${this.t(`Друзей в игре: ${Math.min(refCount(this.me.refs), step!.n)} из ${step!.n}`, `Friends in the game: ${Math.min(refCount(this.me.refs), step!.n)} of ${step!.n}`)}` : `${I.cup}${this.t(`За ранг «${TIERS[tier].ru}»`, `For the ${TIERS[tier].en} rank`)}`}</button>`;
+    if (w.from) return `<button class="btn teal wide" data-a="buy">${w.from === 'box' ? `${I.box}${this.t('Только в сундуках', 'Only in chests')}` : w.from === 'ref' ? `${I.crew}${this.t(`Друзей в игре: ${Math.min(refCount(this.me.refs), step!.n)} из ${step!.n}`, `Friends in the game: ${Math.min(refCount(this.me.refs), step!.n)} of ${step!.n}`)}` : w.from === 'league' ? `${I.cup}${this.t(`За ${place} место в лиге недели`, `For place ${place} in the weekly league`)}` : `${I.cup}${this.t(`За ранг «${TIERS[tier].ru}»`, `For the ${TIERS[tier].en} rank`)}`}</button>`;
     return lack > 0 ? `<button class="btn teal wide" data-a="buy">${this.t('Не хватает', 'You need')} ${GEM}${lack}</button>` : `<button class="btn blue wide" data-a="buy">${this.t('Купить', 'Buy')} ${GEM}${cost}</button>`;
   }
   private wear(shelf: Shelf, id: string) {
@@ -406,6 +412,9 @@ export class UI {
       sound.play('buy'); haptic('success');
     }
     this.gifts = n;
+    const p = leagueClaims(this.me.won);
+    if (p.length > this.prizes && this.view !== 'week' && (this.g.mode === 'menu' || this.view === 'end')) { this.toast(this.t(`${p[0].ru}! Забери приз`, `${p[0].en}! Take your prize`), '🏆'); sound.play('win'); haptic('success'); }
+    this.prizes = p.length;
   }
 
   crew(back: () => void = () => this.menu(false)) {
@@ -431,18 +440,19 @@ export class UI {
   }
   /** The player takes a present: the friend brings it in person. */
   private collect(c: Claim, back: () => void) {
-    const had = save.drops, home = () => this.crew(back), [shelf, id] = (c.key ?? ':').split(':') as [Shelf, string];
+    const had = save.drops, cup = c.kind === 'league', solo = cup || c.kind === 'step', home = cup ? back : () => this.crew(back), fresh = !!c.key && !save.own.includes(c.key), [shelf, id] = (c.key ?? ':').split(':') as [Shelf, string];
     if (!takeClaim(c)) { home(); return; }
-    this.gifts = Math.max(0, this.gifts - 1);
-    const thing = c.key ? `<div class="card">${this.picture(shelf, id)}</div>` : `<img src="${art(BOXES[c.box].art)}" alt="">`;
-    this.show(giftHtml({ mine: this.portrait(save.skin, save.hat, 'happy'), his: c.kind === 'step' ? '' : this.portrait(c.look[0], c.look[1], 'happy'), wallet: `<span class="chip">${GEM}<b>${had}</b></span>`, drops: c.drops, had, prize: thing }), 'dark', { ok: home }, home);
+    if (cup) this.prizes = Math.max(0, this.prizes - 1); else this.gifts = Math.max(0, this.gifts - 1);
+    // A second win brings no second laurels, so the chest takes their place.
+    const thing = fresh ? `<div class="card">${this.picture(shelf, id)}</div>` : `<img src="${art(BOXES[c.box].art)}" alt="">`;
+    this.show(giftHtml({ mine: this.portrait(save.skin, save.hat, 'happy'), his: solo ? '' : this.portrait(c.look[0], c.look[1], 'happy'), wallet: `<span class="chip">${GEM}<b>${had}</b></span>`, drops: c.drops, had, prize: thing }), 'dark', { ok: home }, home);
     const root = this.screen.querySelector<HTMLElement>('.gift')!;
-    root.querySelector('h2 small')!.textContent = c.kind === 'step' ? this.t(c.ru, c.en) : c.name;
-    root.querySelector('h2 b')!.textContent = c.kind === 'step' ? this.nameOf(c.key!) : c.kind === 'welcome' ? this.t('дарит тебе подарок!', 'has a present for you!') : this.t('теперь в игре!', 'is in the game!');
-    this.vault = new GiftShow(root, this.party, { mine: '', his: c.kind === 'step' ? '' : '1', wallet: '', drops: c.drops, had, prize: '' }, () => {
+    root.querySelector('h2 small')!.textContent = solo ? this.t(c.ru, c.en) : c.name;
+    root.querySelector('h2 b')!.textContent = cup ? this.t('Приз твой!', 'The prize is yours!') : c.kind === 'step' ? this.nameOf(c.key!) : c.kind === 'welcome' ? this.t('дарит тебе подарок!', 'has a present for you!') : this.t('теперь в игре!', 'is in the game!');
+    this.vault = new GiftShow(root, this.party, { mine: '', his: solo ? '' : '1', wallet: '', drops: c.drops, had, prize: '' }, () => {
       this.actions.set('open', () => this.unpack(c.box, home));
       this.actions.set('wear', () => { this.wear(shelf, id); this.shop(shelf, id); });
-      root.querySelector('.acts')!.innerHTML = `${c.key ? `<button class="btn blue big" data-a="wear">${this.t('Надеть', 'Wear')}</button>` : `<button class="btn blue big hot" data-a="open">${this.t('Открыть сундук', 'Open the chest')}</button>`}<button class="btn teal" data-a="ok">${this.t('Потом', 'Later')}</button>`;
+      root.querySelector('.acts')!.innerHTML = `${c.box >= 0 ? `<button class="btn blue big hot" data-a="open">${this.t('Открыть сундук', 'Open the chest')}</button>` : ''}${fresh ? `<button class="btn ${cup ? '' : 'blue big'}" data-a="wear">${this.t('Надеть', 'Wear')}</button>` : ''}<button class="btn teal" data-a="ok">${this.t('Потом', 'Later')}</button>`;
     });
   }
 
@@ -523,22 +533,23 @@ export class UI {
   private board(kind: BoardKind, friends = false, scroll = 0) {
     const back = () => this.menu(this.g.mode !== 'menu'), unit = kind === 'rank' ? '' : this.t(' м', ' m');
     const tab = (k: BoardKind, ru: string, en: string) => `<button class="${k === kind ? 'on' : ''}" data-a="${k}">${this.t(ru, en)}</button>`;
-    this.show(this.header(this.t('Лидеры', 'Leaders')) + `<div class="tabs">${tab('day', 'Сегодня', 'Today')}${tab('climb', 'Рекорд', 'Best')}${tab('rank', 'Ранги', 'Ranks')}</div>
+    this.show(this.header(this.t('Лидеры', 'Leaders')) + `<div class="tabs">${tab('day', 'Сегодня', 'Today')}${tab('week', 'Неделя', 'Week')}${tab('climb', 'Рекорд', 'Best')}${tab('rank', 'Ранги', 'Ranks')}</div>
       <div class="scroll ranks" id="ranks"><p class="note">${this.t('Загрузка…', 'Loading…')}</p></div>
       <div class="foot"><div class="tabs"><button class="${friends ? '' : 'on'}" data-a="all">${this.t('Все', 'Everyone')}</button><button class="${friends ? 'on' : ''}" data-a="friends">${this.t('Друзья', 'Friends')}</button></div>
-      <button class="btn blue wide" data-a="play">${kind === 'rank' ? `${I.swords}${this.t('В дуэль', 'Duel')}` : `${I.up}${this.t('Побить', 'Beat it')}`}</button></div>`, 'solid', {
-      back, day: () => this.board('day', friends), climb: () => this.board('climb', friends), rank: () => this.board('rank', friends),
-      all: () => this.board(kind), friends: () => this.board(kind, true), play: () => (kind === 'rank' ? this.duel() : this.climb(kind === 'day')),
+      <button class="btn blue wide" data-a="play">${kind === 'rank' ? `${I.swords}${this.t('В дуэль', 'Duel')}` : `${I.up}${kind === 'week' ? this.t('Трасса дня', 'Daily route') : this.t('Побить', 'Beat it')}`}</button></div>`, 'solid', {
+      back, day: () => this.board('day', friends), week: () => this.board('week', friends), climb: () => this.board('climb', friends), rank: () => this.board('rank', friends),
+      all: () => this.board(kind), friends: () => this.board(kind, true), play: () => (kind === 'rank' ? this.duel() : this.climb(kind !== 'climb')),
     }, back);
+    if (kind === 'week') this.view = 'week';
     const box = document.getElementById('ranks')!;
     const row = (r: BoardRow) => {
       if (r.k) this.actions.set('w' + r.k, () => { const y = box.scrollTop; this.who(r.k!, r.name, r.look, () => this.board(kind, friends, y)); });
       if (r.tp) this.actions.set('v' + r.k, () => { const y = box.scrollTop; void this.watch(r.k!, kind === 'day' ? 'd' + today() : 'c', r, () => this.board(kind, friends, y)); });
-      return `<button class="item rank ${r.me ? 'me' : ''} ${r.n < 4 ? 'p' + r.n : ''}" data-a="w${r.k}"><b>${r.n}</b>${this.mini(r.look)}<div>${esc(r.name)}${r.me ? ` <i>${this.t('это ты', 'you')}</i>` : r.fr ? ` <i>${this.t('друг', 'friend')}</i>` : ''}</div>${kind === 'rank' ? badge(r.v) : ''}<span>${kind === 'rank' ? CUP : ''}${r.v}${unit}</span>${r.tp ? `<em class="see" role="button" aria-label="${this.t('Смотреть', 'Watch')}" data-a="v${r.k}">${I.play}</em>` : ''}</button>`;
+      return `<button class="item rank ${r.me ? 'me' : ''} ${r.n < 4 ? 'p' + r.n : ''}" data-a="w${r.k}"><b>${r.n}</b>${this.mini(r.look)}<div>${esc(r.name)}${r.me ? ` <i>${this.t('это ты', 'you')}</i>` : r.fr ? ` <i>${this.t('друг', 'friend')}</i>` : ''}${r.days ? `<small>${this.t(`дней: ${r.days} из 7`, `days: ${r.days} of 7`)}</small>` : ''}</div>${kind === 'rank' ? badge(r.v) : ''}<span>${kind === 'rank' ? CUP : ''}${r.v}${unit}</span>${r.tp ? `<em class="see" role="button" aria-label="${this.t('Смотреть', 'Watch')}" data-a="v${r.k}">${I.play}</em>` : ''}</button>`;
     }, key = `${kind}${friends}`, draw = (v: BoardView | null) => {
       if (!v) { box.innerHTML = `<p class="note">${this.t('Нет связи с сервером', 'No connection')}</p>`; return; }
-      const empty = !inTelegram() && friends ? this.t('Друзья видны в Telegram', 'Friends are shown in Telegram') : kind === 'day' ? this.t('Сегодня ещё никто не бежал. Будь первым!', 'Nobody has run today. Be the first!') : this.t('Пока пусто. Будь первым!', 'Empty so far. Be the first!');
-      box.innerHTML = v.top.length ? v.top.map(row).join('') + (v.me && v.me.n > v.top.length ? `<p class="note">···</p>${row(v.me)}` : '') : `<p class="note">${empty}</p>`;
+      const empty = !inTelegram() && friends ? this.t('Друзья видны в Telegram', 'Friends are shown in Telegram') : kind === 'day' ? this.t('Сегодня ещё никто не бежал. Будь первым!', 'Nobody has run today. Be the first!') : kind === 'week' ? this.t('На этой неделе ещё никто не бежал. Все призы свободны!', 'Nobody has run this week. All the prizes are free!') : this.t('Пока пусто. Будь первым!', 'Empty so far. Be the first!');
+      box.innerHTML = (v.league ? this.leagueHead(v.league, friends ? null : v, () => this.board(kind, friends, box.scrollTop)) : '') + (v.top.length ? v.top.map(row).join('') + (v.me && v.me.n > v.top.length ? `<p class="note">···</p>${row(v.me)}` : '') : `<p class="note">${empty}</p>`);
     };
     // Back from a profile: the same list at the same place.
     if (scroll >= 0 && this.seen?.key === key) { draw(this.seen.v); box.scrollTop = scroll; }
@@ -549,6 +560,25 @@ export class UI {
       if (v) this.seen = { key, v };
       draw(v); box.scrollTop = y;
     });
+  }
+
+  /** Above the weekly table: own prizes, what the first three get, how much time is left and who won last time. */
+  private leagueHead(q: LeagueView, all: BoardView | null, back: () => void) {
+    this.me.won = q.won;
+    const claims = leagueClaims(q.won), acts = this.actions, ru = this.lang === 'ru';
+    this.prizes = claims.length;
+    const take = claims.map((c, i) => {
+      acts.set('g' + i, () => this.collect(c, back));
+      return `<div class="item claim trophy"><div>${this.t(c.ru, c.en)}<small>${this.t(`+${c.drops} капель, сундук и лавры`, `+${c.drops} drops, a chest and laurels`)}</small></div><button class="btn blue small" data-a="g${i}"><img src="${art(BOXES[c.box].art)}" alt="">${this.t('Забрать', 'Take')}</button></div>`;
+    }).join('');
+    const prizes = LEAGUE.map((p, i) => `<div class="p${i + 1}"><b>${i + 1}</b><img src="${this.hatIcon(p.key.slice(4))}" alt="${this.nameOf(p.key)}"><span>+${p.drops}${GEM}</span><img class="box" src="${art(BOXES[p.box].art)}" alt="${this.t(BOXES[p.box].ru, BOXES[p.box].en)}"></div>`).join('');
+    const past = q.past.map((p, i) => { acts.set('z' + i, () => this.who(p.k, p.name, p.look, back)); return `<button data-a="z${i}">${['🥇', '🥈', '🥉'][i]} <span>${esc(p.name)}</span> <i>${p.v}${this.t(' м', ' m')}</i></button>`; }).join('');
+    const me = all?.me, last = all?.top[LEAGUE.length - 1];
+    const aim = me && me.n <= LEAGUE.length ? this.t(`Ты на <b>${me.n}</b> месте, приз твой, если не обгонят!`, `You are in place <b>${me.n}</b>: the prize is yours unless somebody beats you!`) : me && last ? this.t(`Ты на <b>${me.n}</b> месте, до приза <b>${last.v - me.v + 1} м</b>`, `You are in place <b>${me.n}</b>, <b>${last.v - me.v + 1} m</b> from a prize`) : '';
+    return `${take ? `<section class="claims">${take}</section>` : ''}
+      <section class="league"><header><h3>${this.t('Призы недели', 'Week prizes')}</h3><small>${this.t('ещё', 'left:')} ${daysLeft(Math.max(0, q.ends - Date.now()), ru)}</small></header>
+      ${aim ? `<p class="aim">${aim}</p>` : ''}<div class="podium">${prizes}</div><p>${this.t('Беги трассу дня. Лучшие забеги каждого дня складываются.', 'Run the daily route. Your best runs of every day add up.')}</p></section>
+      ${q.wait ? `<p class="note">${this.t('Считаем итоги прошлой недели, призы будут в понедельник после 12:00 по Москве', 'Last week is being counted, prizes come on Monday after 12:00 Moscow time')}</p>` : past ? `<div class="past"><small>${this.t('Прошлая неделя', 'Last winners')}</small>${past}</div>` : ''}`;
   }
 
   /* ───────────── player's page ───────────── */
@@ -836,7 +866,7 @@ export class UI {
     const r = this.room;
     switch (m.t) {
       case 'me': {
-        this.me = { tg: m.tg, bell: m.bell, refs: m.refs };
+        this.me = { tg: m.tg, bell: m.bell, refs: m.refs, won: m.won ?? [] };
         setRef(m.refs.code);
         if (m.tg) { save.cups = m.cups; this.presents(rankGifts(m.peak)); persist(); this.herald(); }
         this.friends = m.friends; this.asks = m.asks;
