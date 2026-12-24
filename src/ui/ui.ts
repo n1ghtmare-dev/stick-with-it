@@ -13,7 +13,7 @@ import { TIERS, heightOf, rankName, rankOf } from '../net/rank.ts';
 import { BOXES, HATS, LEAGUE, RANK_GIFTS, RARITY, REF, SKINS, TRAILS, WARES, WEEK, dealsOf, keyOf } from '../game/goods.ts';
 import type { Shelf, Ware } from '../game/goods.ts';
 import { LEVELS, PER_WORLD, WORLDS } from '../game/levels.ts';
-import { ACHS, boxes, buyBox, checkAchievements, finishLevel, giftReady, leagueClaims, openBox, owns, parOf, persist, progress, progressGifts, rankGifts, refClaims, refCount, save, starsOf, streakDay, takeClaim, takeGift, today, totalStars, unlocked, wipe } from '../game/store.ts';
+import { ACHS, airLesson, boxes, buyBox, checkAchievements, finishLevel, giftReady, leagueClaims, openBox, owns, parOf, persist, progress, progressGifts, rankGifts, refClaims, refCount, save, starsOf, streakDay, takeClaim, takeGift, today, totalStars, unlocked, wipe } from '../game/store.ts';
 import type { Claim, Present } from '../game/store.ts';
 import { postStory } from '../platform/story.ts';
 import type { Card } from '../platform/story.ts';
@@ -148,6 +148,7 @@ export class UI {
       net: () => {}, duelDead: () => {}, botDead: (m, k) => this.spar?.died(1, m, k),
       hud: () => this.hud(),
       scene: () => this.scene(),
+      air: () => { if (!save.air) { save.air = true; persist(); } this.lesson(); },
       win: (gems, launches, ms) => this.win(gems, launches, ms),
       climbEnd: (m, gems) => this.climbEnd(m, gems),
       toast: (ru, en) => this.toast(this.t(ru, en)),
@@ -242,9 +243,9 @@ export class UI {
         <button class="perk chest pop" data-a="box"><img src="${art('chest')}" alt=""><i id="pocket"></i><small>${this.t('Сундуки', 'Chests')}</small></button>
       </div>
       <div class="menu">
-        <button class="btn blue big play pop" data-a="play">${I.play}<span>${this.t('Играть', 'Play')}<small>${next + 1}. ${this.t(LEVELS[next].ru, LEVELS[next].en)}</small></span></button>
+        <button class="btn pink big play pop" data-a="duel" id="dz">${I.swords}<span>${this.t('Дуэль', 'Duel')}<small></small></span></button>
         <div class="modes">
-          <button class="btn pink pop" style="animation-delay:.05s" data-a="duel" id="dz">${I.swords}<span>${this.t('Дуэль', 'Duel')}<small></small></span></button>
+          <button class="btn blue pop" style="animation-delay:.05s" data-a="play">${I.play}<span>${this.t('Уровень', 'Level')}<small>${next + 1} ${this.t('из', 'of')} ${LEVELS.length}</small></span></button>
           <button class="btn pop" style="animation-delay:.1s" data-a="climb">${I.up}<span>${this.t('Подъём', 'Climb')}<small>${save.climb ? save.climb + this.t(' м', ' m') : this.t('на рекорд', 'endless')}</small></span></button>
           <button class="btn pop" style="animation-delay:.15s" data-a="free">${I.globe}<span>${this.t('Мир', 'World')}<small>${this.t('свободный', 'free roam')}</small></span></button>
         </div>
@@ -949,7 +950,7 @@ export class UI {
     this.toasts.textContent = '';
     const quit = () => this.surrender();
     this.show(`<div class="hud"><button class="btn teal ico" data-a="quit" aria-label="${this.t('Выйти', 'Leave')}">${I.home}</button><span class="grow"></span><div class="versus"><span><b id="n0"></b><i id="m0">0</i></span><em id="sc"></em><span><b id="n1"></b><i id="m1">0</i></span></div><span class="grow"></span><span class="ico"></span></div>
-      <div class="count" id="count"></div><p class="quiet" id="quiet" hidden><i class="dot"></i>${this.t('Ждём соперника…', 'Waiting for the rival…')}</p><button class="btn pink ink" id="ink" data-a="ink" disabled>${I.blot}<span id="am"></span></button>${ms > 4600 ? this.meeting(r.players[r.you], rival, ms - 3200) : ''}`, 'clear', { quit, ink: () => this.g.throwInk() }, quit);
+      <div class="count" id="count"></div><p class="quiet" id="quiet" hidden><i class="dot"></i>${this.t('Ждём соперника…', 'Waiting for the rival…')}</p><button class="btn pink ink" id="ink" data-a="ink" disabled>${I.blot}<span id="am"></span></button>${this.airHint()}${ms > 4600 ? this.meeting(r.players[r.you], rival, ms - 3200) : ''}`, 'clear', { quit, ink: () => this.g.throwInk() }, quit);
     this.view = 'play';
     document.getElementById('n0')!.textContent = this.t('Ты', 'You');
     document.getElementById('n1')!.textContent = rival.name;
@@ -1186,12 +1187,16 @@ export class UI {
     }
   }
 
+  /** Climb, open world and duels give a launch in mid-air from the very start; levels only much later. */
+  private airHint() { return save.air ? '' : `<div class="teach later" id="air"><i class="hand"></i>${this.t('Тяни ещё раз прямо в полёте', 'Pull again in mid-air')}</div>`; }
+  private lesson() { document.getElementById('air')?.classList.toggle('later', this.g.sim.dead || !airLesson(save, this.g.sim.launches)); }
+
   private hudScreen() {
     const m = this.g.mode, teach = m === 'level' && this.g.level === 0 && !save.lv[0];
     this.show(`<div class="hud"><button class="btn teal ico" data-a="pause" aria-label="${this.t('Пауза', 'Pause')}">${I.pause}</button>${m === 'level' ? `<button class="btn teal ico" data-a="again" aria-label="${this.t('Заново', 'Restart')}">${I.again}</button>` : ''}<span class="grow"></span><span class="chip" id="h1"></span><span class="chip" id="h2"></span></div>
       ${m === 'climb' ? `<div class="metres" style="top:calc(var(--top) + 66px)"><span id="hm">0</span><small>${this.daily ? this.t(TWISTS[this.day % TWISTS.length].ru, TWISTS[this.day % TWISTS.length].en) : ''}</small><div class="powers" id="pw"></div></div>` : ''}
       ${m === 'level' ? `<div class="opening"><small>${this.t('Уровень', 'Level')} ${this.g.level + 1}</small><b>${this.t(LEVELS[this.g.level].ru, LEVELS[this.g.level].en)}</b></div><p class="tapnote"></p>` : ''}
-      ${teach ? `<div class="teach" id="teach"><i class="hand"></i>${this.t('Потяни назад и отпусти', 'Pull back and let go')}</div>` : ''}
+      ${teach ? `<div class="teach" id="teach"><i class="hand"></i>${this.t('Потяни назад и отпусти', 'Pull back and let go')}</div>` : m === 'level' ? '' : this.airHint()}
       <button class="btn teal skip" id="skip" data-a="skip" hidden style="display:none">${this.t('Пропустить уровень', 'Skip level')}</button>`, 'clear hudscreen', {
       pause: () => this.pause(), again: () => { this.g.restart(); this.scene(); },
       skip: () => { const i = this.g.level; if (!save.lv[i]) { save.lv[i] = [0, 0, 0]; persist(); } this.level(i + 1); },
@@ -1208,9 +1213,9 @@ export class UI {
   }
   private last = ['', ''];
   private hud() {
-    if (this.g.mode === 'duel') { this.duelHud(); return; }
+    if (this.g.mode === 'duel') { this.duelHud(); this.lesson(); return; }
     const g = this.g, s = g.sim, h1 = document.getElementById('h1'), h2 = document.getElementById('h2');
-    this.heights();
+    this.heights(); this.lesson();
     if (!h1 || !h2) return;
     const a = g.mode === 'level' ? `${GEM}${s.gems}/3` : `${GEM}${s.gems}`;
     const b = g.mode === 'level' ? `${I.up}${s.launches}/${parOf(g.level)}` : g.mode === 'free' ? `${CRYSTAL}${save.free.cr.length}` : '';
