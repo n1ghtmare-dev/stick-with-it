@@ -8,6 +8,7 @@ import type { Mood } from '../render/blob.ts';
 import { HATS, SKINS } from './goods.ts';
 import type { Skin } from './goods.ts';
 import { Brain } from './brain.ts';
+import { Eager, Sharpness } from './feel.ts';
 import { Effects } from '../render/fx.ts';
 import { GL, mixHex, rgba } from '../render/gl.ts';
 import type { Mesh } from '../render/gl.ts';
@@ -28,12 +29,13 @@ import type { PowerId } from './tower.ts';
 import { Climb, dailySeed } from './climb.ts';
 import { aimOf, openLevel, pack, shoot, toShot } from './tape.ts';
 import type { Shot, Tape } from './tape.ts';
+import { Ghost, headStart } from './ghost.ts';
 import { revive, worth } from './haven.ts';
 import type { Spot } from './haven.ts';
 import { CHUNK, METRE, Streamer, crystalPos, freeChunk, hasCrystal } from './worldgen.ts';
 
 /** Somebody's best height, a line across the tower. */
-export interface Mark { m: number; name: string; c: number; own?: boolean; /** Profile key, when the run can be watched. */ k?: string; look?: Look }
+export interface Mark { m: number; name: string; c: number; own?: boolean; /** Has to be beaten: reaching the same height is not enough. */ beat?: boolean; }
 export type Mode = 'menu' | 'level' | 'climb' | 'free' | 'duel';
 export { INK_COST };
 export interface Hooks {
@@ -43,6 +45,8 @@ export interface Hooks {
   /** A mark of a friend or the own record has been left behind. */
   passed(m: Mark): void;
   toast(ru: string, en: string): void;
+  /** The player has launched in mid-air. */
+  air(): void;
   /** The opening flight has begun or ended. */
   scene(): void;
   /** `paid` is what the crystal has really brought. */
@@ -58,8 +62,12 @@ export interface Hooks {
   botDead(metres: number, tick: number): void;
 }
 interface Rival { p: Player; skin: Skin; blob: Blob; name: LabelTex; x: number; y: number; m: number; size: number }
+/** A friend's played back climb next to the player. */
+interface Shade { run: Ghost; skin: Skin; hat: string; blob: Blob; name: LabelTex }
 interface LabelTex { l: Label; tex: WebGLTexture; w: number; h: number }
 const PULL = 150;
+const skinOf = (id?: string): Skin => SKINS.find((s) => s.id === id) ?? SKINS[0];
+const hatOf = (id?: string) => (id && HATS.some((h) => h.id === id) ? id : '');
 const REGIONS: [string, string][] = [['Каньон', 'Canyon'], ['Джунгли', 'Jungle'], ['Ледник', 'Glacier'], ['Фабрика', 'Factory'], ['Космос', 'Cosmos']];
 
 export class Game {
@@ -70,7 +78,6 @@ export class Game {
   paused = false;
   hooks!: Hooks;
   lang: 'ru' | 'en' = 'en';
-  runMs = 0;
   metres = 0;
   deaths = 0;
   /** Direction and distance to the nearest crystal (open world). */
@@ -98,7 +105,7 @@ export class Game {
   private acc = 0; private last = 0; private time = 0; private slow = 1;
   private cam = { x: 0, y: 0, vx: 0, vy: 0, z: 1, roll: 0, shake: 0 };
   private css = { w: 1, h: 1 };
-  private dpr = 1; private slowFrames = 0; private goodFrames = 0;
+  private sharp = new Sharpness(Math.min(window.devicePixelRatio || 1, 2.5));
   private aim: { id: number; x0: number; y0: number; x: number; y: number } | null = null;
   private av = { x: 0, y: 0, p: 0 };
   private pre = new Float32Array(44);
@@ -106,13 +113,16 @@ export class Game {
   private goo = 1e9; private climb: Climb | null = null;
   /** Launches of the run in progress, and the run that is being played back instead of the player. */
   private rec: Shot[] = []; private tick = 0; private tape: Tape | null = null; private next = 0; private actor: Look | null = null;
+  private ghost: Shade | null = null;
   /** Speed of the playback. */
   rate = 1;
   private marks: { l: LabelTex; m: Mark; done: number }[] = []; private icons: WebGLTexture[] = [];
   private safe = { x: 0, y: 0 }; private savedAt = 0;
   /** Pops in a row since the last new place: after a few the open world offers an easier one. */
   private falls = 0;
-  private buffered = 0;
+  private eager = new Eager();
+  /** Step at which the level was finished: the time everybody sees, the same as in the replay. */
+  private wonAt = 0;
   private cannonKick = 0;
   private raw = 0;
   private menuT = 0;
@@ -123,7 +133,6 @@ export class Game {
 
   constructor(canvas: HTMLCanvasElement) {
     this.gl = new GL(canvas);
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2.5);
     this.resize();
     window.addEventListener('resize', () => this.resize());
     canvas.addEventListener('pointerdown', (e) => this.down(e));
@@ -137,7 +146,7 @@ export class Game {
 
   resize() {
     this.css.w = window.innerWidth; this.css.h = window.innerHeight;
-    this.gl.resize(Math.round(this.css.w * this.dpr), Math.round(this.css.h * this.dpr));
+    this.gl.resize(Math.round(this.css.w * this.sharp.scale), Math.round(this.css.h * this.sharp.scale));
   }
 
   /* ───────────── modes ───────────── */
@@ -146,15 +155,17 @@ export class Game {
     for (const b of this.sim.bodies) this.freeBody(b);
     for (const l of this.labels) this.gl.freeTexture(l.tex);
     if (this.rival) { this.gl.freeTexture(this.rival.name.tex); this.rival = null; }
+    this.dropGhost();
     for (const q of this.marks) this.gl.freeTexture(q.l.tex);
     this.marks = []; this.climb = null; this.powers = []; this.rec = []; this.tick = 0; this.tape = null; this.next = 0; this.actor = null; this.rate = 1;
     this.duel = null; this.brain = null; this.ink = 0; this.lead = null; this.pace = 1; this.popped = [false, false]; this.deadSeen = [0, 0]; this.glide.forEach((g) => { g.x = g.y = 0; });
     this.labels = []; this.hints = []; this.stream = null; this.start = null;
     this.fx.clear(); this.blob.reset(); this.blob.size = 1;
-    this.aim = null; this.after = 0; this.over = false; this.goo = 1e9; this.runMs = 0; this.metres = 0; this.deaths = 0; this.paused = false; this.acc = 0;
+    this.aim = null; this.after = 0; this.over = false; this.goo = 1e9; this.eager.drop(); this.metres = 0; this.deaths = 0; this.paused = false; this.acc = 0;
     this.compass.on = false;
     this.intro = null; this.fx.trailLife = 0.3;
   }
+  private dropGhost() { if (this.ghost) { this.gl.freeTexture(this.ghost.name.tex); this.ghost = null; } }
   private freeBody(b: Body) { if (b.gfx) { this.gl.freeMesh(b.gfx as Mesh); b.gfx = undefined; } this.fx.forget(b); }
 
   private adopt(b: Builder) {
@@ -206,6 +217,15 @@ export class Game {
     for (; this.tick < skip; this.tick++) { if (this.climb) this.climb.step(); else this.sim.step(); this.sim.events.length = 0; }
     this.focus(); this.hooks.hud();
   }
+  /** A challenge: the player climbs the tower of the tape, and the friend's run climbs along as a ghost. */
+  playDare(q: Tape, who: { name: string; look: Look }, ghost = true) {
+    this.tower(q.n, q.seed);
+    if (ghost) this.ghost = { run: new Ghost(q), skin: skinOf(who.look?.[0]), hat: hatOf(who.look?.[1]), blob: new Blob(), name: this.makeLabel({ x: 0, y: 0, ru: who.name, en: who.name, size: 25, rot: 0 }) };
+    this.tick = headStart(q, this.climb!, this.ghost?.run ?? null);
+    this.focus(); this.hooks.hud();
+  }
+  /** Twist of the daily route that is being climbed, -1 for none. */
+  get twist(): number { return this.climb?.twist ?? -1; }
   get watching() { return !!this.tape; }
   /** The run so far as a tape; ends at the current step. */
   record(): string {
@@ -290,12 +310,11 @@ export class Game {
 
   restart() {
     if (this.intro || this.tape) return;
-    this.rec = []; this.tick = 0;
+    this.rec = []; this.tick = 0; this.eager.drop();
     if (this.mode === 'level' && this.start) {
       this.sim.load(this.start); this.sim.launches = 0; this.sim.gems = 0; this.sim.events.length = 0;
       for (const b of this.sim.bodies) { b.px = b.x; b.py = b.y; b.pa = b.a; }
       this.sim.ox = this.sim.x; this.sim.oy = this.sim.y;
-      this.runMs = 0;
     } else if (this.mode === 'free') this.comeBack();
     this.blob.reset(); this.blob.size = 1; this.aim = null; this.after = 0; this.over = false; this.acc = 0;
     this.fx.ring(this.sim.x, this.sim.y, 60, this.color()[0]);
@@ -329,8 +348,8 @@ export class Game {
     this.stream!.sync(k);
   }
 
-  skin(): Skin { const id = this.stage?.skin ?? this.actor?.[0] ?? save.skin; return SKINS.find((s) => s.id === id) ?? SKINS[0]; }
-  private hat() { const id = this.stage?.hat ?? this.actor?.[1] ?? save.hat; return HATS.some((h) => h.id === id) ? id : ''; }
+  skin(): Skin { return skinOf(this.stage?.skin ?? this.actor?.[0] ?? save.skin); }
+  private hat() { return hatOf(this.stage?.hat ?? this.actor?.[1] ?? save.hat); }
   private trail() { return this.stage?.trail ?? this.actor?.[2] ?? save.trail; }
   private color() { return skinColors(this.skin(), this.time); }
 
@@ -360,7 +379,7 @@ export class Game {
     this.aim = null;
     if (this.paused || (p <= 0 && !this.sim.cannon)) return;
     if (this.sim.canLaunch()) this.fire(v.x, v.y, p);
-    else if (!this.sim.dead) this.buffered = 0.14;
+    else if (!this.sim.dead) this.eager.hold(v.x, v.y, p);
     v.p = p;
   }
   private fire(x: number, y: number, p: number) {
@@ -393,12 +412,12 @@ export class Game {
     return damp(this.slow, this.rate * (idle ? 3 : aiming && !s.at && !s.cannon ? 0.5 : 1), 14, dt);
   }
 
-  /** Lowers the resolution on slow devices instead of dropping frames. */
+  /** Lowers the resolution on slow devices instead of dropping frames, see feel.ts. */
   private adapt(raw: number) {
     if (raw > 0.2) return;
     this.fps = lerp(this.fps, 1 / Math.max(raw, 0.004), 0.05);
-    if (raw > 0.0215) { this.slowFrames++; this.goodFrames = 0; } else if (++this.goodFrames > 30) this.slowFrames = Math.max(0, this.slowFrames - 1);
-    if (this.slowFrames > 50 && this.dpr > 1) { this.dpr = Math.max(1, this.dpr - 0.35); this.slowFrames = 0; this.resize(); }
+    // Under a full-screen scene nothing is drawn, so the frame time says nothing about drawing.
+    if (!this.covered && this.sharp.frame(raw)) this.resize();
   }
 
   private update(dt: number) {
@@ -413,7 +432,6 @@ export class Game {
     if (this.tape && !this.over && this.tick > this.tape.end + 360) { this.over = true; this.hooks.tapeEnd(); }
     const g = dt * this.slow;
     if (this.mode === 'menu') this.menuPlay(dt);
-    if (!s.dead && !s.won && (s.launches > 0 || this.mode !== 'level')) this.runMs += dt * 1000;
     if (this.duel) {
       // Display frames drive the clock for even motion; `pace` nudges it towards the rival's.
       this.clock += Math.min(this.raw, 20) * this.pace;
@@ -425,11 +443,13 @@ export class Game {
       while (this.acc >= STEP) {
         if (this.tape) this.feed();
         if (this.climb) this.climb.step(); else s.step();
+        this.ghost?.run.step();
         this.tick++; this.acc -= STEP;
         if (s.events.length) this.flushEvents();
       }
     }
-    if (this.buffered > 0) { this.buffered -= dt; if (s.at && !s.dead) { this.buffered = 0; this.fire(v.x, v.y, 1); } }
+    const kept = this.eager.take(dt, !!s.at && !s.dead);
+    if (kept) this.fire(kept.x, kept.y, kept.p);
     this.cannonKick = damp(this.cannonKick, 0, 9, dt);
 
     // In a duel the pop waits until both phones agree on it; the blob freezes for that blink.
@@ -441,7 +461,7 @@ export class Game {
       const q = clamp(this.after / 0.6, 0, 1), a = this.after * 13, d = 46 * (1 - q);
       this.blob.size = 1 - q * q;
       this.blob.update(dt, s.goal.x + Math.cos(a) * d, s.goal.y + Math.sin(a) * d, 300, 0, null, null, look, mood);
-      if (this.after > 1 && !this.over) { this.over = true; if (this.tape) this.hooks.tapeEnd(); else this.hooks.win(s.gems, s.launches, this.runMs); }
+      if (this.after > 1 && !this.over) { this.over = true; if (this.tape) this.hooks.tapeEnd(); else this.hooks.win(s.gems, s.launches, this.wonAt * STEP * 1000); }
     } else if (dead) {
       this.after += dt; this.blob.size = 0;
       if (this.after > (this.mode === 'climb' ? 0.9 : 0.55) && !this.over) {
@@ -464,6 +484,7 @@ export class Game {
     this.fx.update(g);
     this.modeUpdate(g);
     if (this.rival) this.duelUpdate(dt, this.rival);
+    if (this.ghost) this.ghostUpdate(dt, g, this.ghost);
     this.moveCamera(dt, x, y, aiming ? v : null);
     this.easeSky(1 - Math.exp(-1.6 * dt));
   }
@@ -523,7 +544,7 @@ export class Game {
     this.sim.load(this.start!); this.sim.launches = 0; this.sim.gems = 0; this.sim.events.length = 0;
     for (const b of this.sim.bodies) { b.px = b.x; b.py = b.y; b.pa = b.a; }
     this.sim.ox = this.sim.x; this.sim.oy = this.sim.y;
-    this.sim.settle(); this.runMs = 0; this.acc = 0; this.blob.size = 1; this.cam.vx = this.cam.vy = 0;
+    this.sim.settle(); this.acc = 0; this.blob.size = 1; this.cam.vx = this.cam.vy = 0;
     this.hooks.scene();
   }
   private lit = new Set<number>();
@@ -557,6 +578,15 @@ export class Game {
     if (away && r.p.trail && fast > 200) this.fx.emit(r.p.trail, r.x, r.y, f.vx, f.vy, dt);
     this.brain?.think(dt);
     if (now - this.sentAt > 75) this.sendDuel(false);
+  }
+
+  /** Quiet on purpose: no sounds, splashes or shaking from a run that is long over. */
+  private ghostUpdate(dt: number, g: number, h: Shade) {
+    const { run, blob } = h, s = run.climb.sim, k = run.done ? 1 : this.acc / STEP, x = lerp(s.ox, s.x, k), y = lerp(s.oy, s.y, k), held = !!(s.at || s.cannon);
+    blob.size = damp(blob.size, run.done ? 0 : s.cannon ? 0.62 : 1, run.done ? 9 : 16, dt);
+    if (run.done && blob.size < 0.02) { this.dropGhost(); return; }
+    blob.update(g + dt * 0.25, x, y, held ? 0 : s.vx, held ? 0 : s.vy, s.at ? { x: s.nx, y: s.ny } : null, null, s.at ? { x: Math.sin(this.time * 0.6 + 2), y: s.ny * 0.2 - 0.1 } : { x: s.vx, y: s.vy }, s.at ? 'idle' : s.vy > 900 ? 'scared' : 'fly');
+    this.fx.trailAt(x, y, !held && !run.done && Math.hypot(s.vx, s.vy) > 260, 1);
   }
 
   private duelEvent(e: DuelEvent, r: Rival) {
@@ -635,7 +665,7 @@ export class Game {
       this.goo = c.lava.y;
       if (now.length !== this.powers.length || now.some((q, i) => q.id !== this.powers[i].id || q.left !== this.powers[i].left)) { this.powers = now; this.hooks.hud(); }
       if (s.boost > 0) for (let i = 0; i < 3; i++) { this.fx.spark(s.x + (Math.random() - 0.5) * 30, s.y + 30, (Math.random() - 0.5) * 260, 500 + Math.random() * 300, Math.random() < 0.5 ? 0xffb03a : 0xff5a2a, 40); if (!i) this.fx.smoke(s.x, s.y + 40, 0, 160, 0xd8c8c0, 26); }
-      for (const q of this.marks) if (!q.done && !s.dead && this.metres >= q.m.m) {
+      for (const q of this.marks) if (!q.done && !s.dead && (q.m.beat ? this.metres > q.m.m : this.metres >= q.m.m)) {
         q.done = this.time; const c = q.m.own ? 0xffd257 : q.m.c, y = q.l.l.y;
         this.fx.ring(s.x, y, 260, c, 0.7); this.fx.burst(s.x, y, q.m.own ? 60 : 26, c, 760); sound.play(q.m.own ? 'win' : 'star', 1); haptic('success');
         if (q.m.own) this.cam.shake = 10;
@@ -689,7 +719,7 @@ export class Game {
         break;
       }
       case 'launch': this.blob.kick(e.nx, e.ny, -220); fx.splash(e.x - e.nx * 16, e.y - e.ny * 16, -e.nx, -e.ny, 200 + e.v * 0.32, 12, a, 0.9); play('launch', e.v / 1180); if (!quiet) haptic('soft'); break;
-      case 'air': this.blob.kick(e.nx, e.ny, -260); fx.ring(e.x, e.y, 90, 0x7df6ff, 0.35); fx.splash(e.x, e.y, -e.nx, -e.ny, 520, 14, a, 0.8); play('air'); haptic('medium'); break;
+      case 'air': this.blob.kick(e.nx, e.ny, -260); fx.ring(e.x, e.y, 90, 0x7df6ff, 0.35); fx.splash(e.x, e.y, -e.nx, -e.ny, 520, 14, a, 0.8); play('air'); haptic('medium'); if (!quiet && !this.tape) this.hooks.air(); break;
       case 'bounce': this.blob.kick(e.nx, e.ny, 420); fx.ring(e.x, e.y, 90, 0xff8ac6, 0.4); fx.splash(e.x, e.y, e.nx, e.ny, 420, 10, a); if (e.body) e.body.tm = 0.5; play('bounce'); haptic('rigid'); break;
       case 'gem': fx.burst(e.x, e.y, 14, 0xffc933); fx.ring(e.x, e.y, 60, 0xffe07a, 0.35); if (!this.tape) save.stat.gems++; if (this.mode === 'free') this.pay(1); play('gem'); haptic('light'); this.hooks.hud(); break;
       case 'power': {
@@ -711,7 +741,7 @@ export class Game {
         this.cam.shake = 16; this.after = 0; this.over = false; this.aim = null;
         if (!quiet && !this.tape) { save.stat.deaths++; this.deaths++; haptic('error'); }
         play('die'); break;
-      case 'win': this.after = 0; this.over = false; fx.ring(e.x, e.y, 220, 0xffe9a0, 0.8); fx.burst(e.x, e.y, 60, 0xffd257, 900); for (const h of [0xff5d7a, 0x5ce1ff, 0x9bf06b, 0xffd23c]) for (let i = 0; i < 12; i++) fx.add(1, e.x, e.y, (Math.random() - 0.5) * 1100, -Math.random() * 1000, 1.4, 10 + Math.random() * 8, h, 1100, 1.2); play('win'); haptic('success'); break;
+      case 'win': this.after = 0; this.over = false; this.wonAt = this.tick; fx.ring(e.x, e.y, 220, 0xffe9a0, 0.8); fx.burst(e.x, e.y, 60, 0xffd257, 900); for (const h of [0xff5d7a, 0x5ce1ff, 0x9bf06b, 0xffd23c]) for (let i = 0; i < 12; i++) fx.add(1, e.x, e.y, (Math.random() - 0.5) * 1100, -Math.random() * 1000, 1.4, 10 + Math.random() * 8, h, 1100, 1.2); play('win'); haptic('success'); break;
       case 'portal': fx.burst(e.x, e.y, 18, 0xb77bff, 500); fx.burst(e.nx, e.ny, 24, 0xffa04a, 600); fx.ring(e.nx, e.ny, 120, 0xffc08a); play('portal'); haptic('medium'); break;
       case 'cannon': this.cannonKick = -0.5; play('cannon'); haptic('light'); break;
       case 'fire': this.cannonKick = 1; this.cam.shake = 13; for (let i = 0; i < 12; i++) fx.smoke(e.x, e.y, e.nx * 260, e.ny * 260, 0xe9dff0, 30); fx.burst(e.x, e.y, 14, 0xffb04a, 600); play('fire'); haptic('heavy'); break;
@@ -770,7 +800,7 @@ export class Game {
 
   private draw(dt: number) {
     const gl = this.gl, s = this.sim, c = this.cam, k = this.paused ? 1 : clamp(this.acc / STEP, 0, 1), t = this.time;
-    const zoom = this.baseScale() * this.dpr * c.z, sx = Math.sin(t * 71) * c.shake, sy = Math.cos(t * 83) * c.shake;
+    const zoom = this.baseScale() * this.sharp.scale * c.z, sx = Math.sin(t * 71) * c.shake, sy = Math.cos(t * 83) * c.shake;
     const cx = c.x + sx, cy = c.y + sy, pal = PALETTES[this.biome];
     const vr = Math.hypot(gl.w, gl.h) / 2 / zoom, seen = (x: number, y: number, r: number) => Math.hypot(x - cx, y - cy) < vr + r;
     gl.begin();
@@ -862,6 +892,12 @@ export class Game {
       [d.f[d.side], d.f[1 - d.side]].forEach((f, i) => { if (f.safe > 0 && !f.dead) { const b = i ? rv.blob : this.blob; gl.sprite('ring', b.x, b.y, 84, 84, 0, rgba(0xffffff, Math.min(0.55, f.safe / 90))); } });
     }
     if (this.marks.length) this.drawMarks(seen, vr, cx, t);
+    const gh = this.ghost;
+    if (gh) {
+      const { x, y, size } = gh.blob;
+      this.fx.drawTrail(gl, skinColors(gh.skin, t)[0], R * 0.55, 1, '', 0.45);
+      if (seen(x, y, 120)) { gh.blob.draw(gl, gh.skin, gh.hat, false, 0.4); gl.image(gh.name.tex, x, y - 66, gh.name.w, gh.name.h, 0, rgba(0xffffff, 0.5 * Math.min(1, size))); }
+    }
     this.fx.drawTrail(gl, ca, R * (this.intro ? 1.5 : 0.8), 0, this.trail());
     if ((this.aim || this.tape) && this.av.p > 0 && s.canLaunch() && !s.cannon) this.drawAim(ca);
     this.blob.draw(gl, this.skin(), this.hat(), s.charge > 0 && !s.at && !s.cannon);
@@ -980,19 +1016,20 @@ export class Game {
 
   /** Screen-space extras: pointer to the goal and the finger guide. */
   private overlay(s: Sim, cx: number, cy: number, zoom: number) {
-    const gl = this.gl, u = this.dpr;
+    const gl = this.gl, u = this.sharp.scale;
     gl.setView(gl.w / 2, gl.h / 2, 1, 0);
-    let tx = 0, ty = 0, hex = 0xffd257, on = false;
+    let tx = 0, ty = 0, hex = 0xffd257, on = false, al = 1;
     if (this.mode === 'level' && s.goal && !s.won) { tx = s.goal.x; ty = s.goal.y; on = true; }
     else if (this.rival && this.rival.size > 0) { tx = this.rival.x; ty = this.rival.y; hex = skinColors(this.rival.skin, this.time)[0]; on = true; }
+    else if (this.ghost && !this.ghost.run.done) { tx = this.ghost.blob.x; ty = this.ghost.blob.y; hex = skinColors(this.ghost.skin, this.time)[0]; on = true; al = 0.6; }
     else if (this.mode === 'free' && this.compass.on) { tx = s.x + Math.cos(this.compass.a) * this.compass.d; ty = s.y + Math.sin(this.compass.a) * this.compass.d; hex = 0xff7bf2; on = true; }
     if (on) {
       const x = (tx - cx) * zoom, y = (ty - cy) * zoom, mx = gl.w / 2 - 34 * u, top = gl.h / 2 - 104 * u, bot = gl.h / 2 - 40 * u, my = y < 0 ? top : bot;
       if (Math.abs(x) > mx || Math.abs(y) > my) {
         const q = Math.min(mx / Math.abs(x || 1), my / Math.abs(y || 1)), a = Math.atan2(y, x), p = 1 + Math.sin(this.time * 4) * 0.08;
         const X = gl.w / 2 + x * q, Y = gl.h / 2 + y * q;
-        gl.sprite('dot', X, Y, 38 * u * p, 38 * u * p, 0, rgba(0x0b1c26, 0.6));
-        gl.sprite('head', X + Math.cos(a) * 2 * u, Y + Math.sin(a) * 2 * u, 18 * u, 18 * u, a, rgba(hex));
+        gl.sprite('dot', X, Y, 38 * u * p, 38 * u * p, 0, rgba(0x0b1c26, 0.6 * al));
+        gl.sprite('head', X + Math.cos(a) * 2 * u, Y + Math.sin(a) * 2 * u, 18 * u, 18 * u, a, rgba(hex, al));
       }
     }
     const v = this.climb?.lava;

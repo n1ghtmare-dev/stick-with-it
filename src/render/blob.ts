@@ -3,7 +3,7 @@ import { TAU, angDiff, clamp, damp, lerp } from '../core/math.ts';
 import { HATS } from '../game/goods.ts';
 import type { Skin } from '../game/goods.ts';
 import { R } from '../game/sim.ts';
-import { mixHex, rgba, shade } from './gl.ts';
+import { mixHex, rgba as ink, shade } from './gl.ts';
 import type { GL } from './gl.ts';
 
 export const hsv = (h: number) => {
@@ -17,6 +17,9 @@ export function skinColors(s: Skin, t: number): [number, number] {
 }
 
 const N = 36;
+/** Opacity of the blob that is being drawn; every colour below goes through it. */
+let veil = 1;
+const rgba = (hex: number, a = 1, additive = false) => ink(hex, a * veil, additive);
 export type Mood = 'idle' | 'aim' | 'fly' | 'scared' | 'happy';
 
 export class Blob {
@@ -115,9 +118,13 @@ export class Blob {
     }
   }
 
-  draw(gl: GL, skin: Skin, hat: string, charge: boolean) {
+  /** `alpha` below 1 makes the whole blob see-through, face and hat included. */
+  draw(gl: GL, skin: Skin, hat: string, charge: boolean, alpha = 1) {
     const s = this.size;
     if (s <= 0.01) return;
+    veil = alpha;
+    // The shells lie on top of each other: thinner ones add up to the wanted opacity.
+    const thin = alpha < 1 ? (1 - Math.pow(1 - alpha, 1 / 2.6)) / alpha : 1;
     const [A, B] = skinColors(skin, this.t), al = skin.fx === 'ghost' ? 0.78 : 1;
     const { x, y } = this, M = N * 2;
     const px: number[] = [], py: number[] = [];
@@ -132,7 +139,7 @@ export class Blob {
     if (skin.fx === 'lava' || skin.fx === 'gold') gl.sprite('glow', x, y, 120 * s, 120 * s, 0, rgba(A, 0.35, true));
     // Three nested shells: rim, body gradient, inner light.
     const shell = (k: number, ox: number, oy: number, top: number, bot: number, alpha: number) => {
-      const c = (yy: number) => rgba(mixHex(top, bot, clamp((yy - y) / (R * 1.7 * s) + 0.5, 0, 1)), alpha);
+      const c = (yy: number) => rgba(mixHex(top, bot, clamp((yy - y) / (R * 1.7 * s) + 0.5, 0, 1)), alpha * thin);
       const cx = x + ox, cy = y + oy, cc = c(cy);
       for (let i = 0; i < M; i++) {
         const j = (i + 1) % M, x0 = cx + (px[i] - x) * k, y0 = cy + (py[i] - y) * k, x1 = cx + (px[j] - x) * k, y1 = cy + (py[j] - y) * k;
@@ -179,7 +186,7 @@ export class Blob {
       if (!gl.atlas.size['hat_' + hat]) return;
       const [w0, h0] = gl.atlas.size['hat_' + hat], w = h.w * s, hh = (w * h0) / w0;
       const k = Math.round((this.up / TAU) * N + N * 2) % N, d = (this.r[k] + h.dy - 4) * s;
-      gl.sprite('hat_' + hat, x + Math.cos(this.up) * d, y + Math.sin(this.up) * d + (hat === 'halo' ? Math.sin(this.t * 3) * 2 : 0), w, hh, this.up + Math.PI / 2 + this.lookX * 0.12);
+      gl.sprite('hat_' + hat, x + Math.cos(this.up) * d, y + Math.sin(this.up) * d + (hat === 'halo' ? Math.sin(this.t * 3) * 2 : 0), w, hh, this.up + Math.PI / 2 + this.lookX * 0.12, rgba(0xffffff));
     }
   }
 }

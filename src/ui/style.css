@@ -145,10 +145,10 @@ svg .f { fill: currentColor; stroke: none; }
 .powers span { display: flex; align-items: center; gap: 5px; height: 32px; padding: 0 10px; border-radius: 16px; background: rgba(6, 22, 29, .72); color: #9beaff; animation: pop .35s backwards; }
 .powers svg { width: 18px; height: 18px; } .powers b:empty { display: none; }
 .powers .wings { color: #d3b5ff; } .powers .magnet { color: #ff96a2; } .powers .double { color: var(--gold); }
-.aim { margin: 0; text-align: center; } .aim b { color: var(--gold); }
+.aim { margin: 0; text-align: center; overflow-wrap: anywhere; } .aim b { color: var(--gold); }
 .skip { position: absolute; left: 50%; bottom: calc(var(--bottom) + 22px); translate: -50% 0; pointer-events: auto; white-space: nowrap; font-size: 17px; min-height: 46px; }
 .teach { position: absolute; left: 0; right: 0; bottom: calc(var(--bottom) + 13vh); text-align: center; font-size: 21px; transition: opacity .4s; text-shadow: 0 2px 7px rgba(0, 0, 0, .5); }
-.teach .hand { display: block; width: 46px; height: 46px; margin: 0 auto 32px; border-radius: 50%; border: 4px solid #fff; background: rgba(255, 255, 255, .3); animation: pull 1.9s ease-in-out infinite; }
+.teach .hand { display: block; width: 46px; height: 46px; margin: 0 auto 58px; border-radius: 50%; border: 4px solid #fff; background: rgba(255, 255, 255, .3); animation: pull 1.9s ease-in-out infinite; }
 @keyframes pull { 0% { transform: none; opacity: 0; } 18% { opacity: 1; transform: scale(.86); } 68%, 78% { transform: translate(-62px, 52px) scale(.86); opacity: 1; } 92%, 100% { transform: translate(-62px, 52px) scale(1.5); opacity: 0; } }
 
 /* ── duel ── */
@@ -203,6 +203,21 @@ svg .f { fill: currentColor; stroke: none; }
 .chip.go { background: var(--blue-d); }
 .chip.go svg { width: 19px; height: 19px; }
 .chip[hidden] { display: none; }
+
+.rank small { font-size: 13px; margin-top: 0; }
+.claim.trophy > div { white-space: normal; line-height: 1.15; } .league p.aim { margin: 0; color: #fff; font-size: 15px; } .league .aim b { color: var(--gold); }
+.league { display: grid; gap: 11px; padding: 14px 12px 12px; border-radius: var(--r-l); background: rgba(0, 0, 0, .2); }
+.league header { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 0 4px; } .league header small { color: var(--gold); font-size: 15px; white-space: nowrap; }
+.league p { color: var(--dim); font-size: 14px; text-align: center; line-height: 1.25; }
+.podium { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.podium > div { --m: var(--gold); position: relative; display: grid; justify-items: center; gap: 5px; padding: 13px 4px 8px; border-radius: var(--r-m); background: rgba(255, 255, 255, .07); box-shadow: inset 0 0 0 2px var(--m); }
+.podium .p2 { --m: #cfdde4; } .podium .p3 { --m: #e39a5f; }
+.podium b { position: absolute; top: -5px; left: -3px; width: 25px; height: 25px; display: grid; place-content: center; border-radius: 9px; background: var(--m); color: #3a2a08; font-size: 14px; }
+.podium img { height: 34px; max-width: 100%; object-fit: contain; } .podium .box { height: 40px; }
+.podium span { display: flex; align-items: center; gap: 4px; color: var(--gold); font-size: 16px; } .podium span img { height: 17px; }
+.past { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 12px; padding: 2px 6px 4px; font-size: 14px; } .past small { width: 100%; text-align: center; color: var(--dim); font-size: 13px; }
+.past button { display: flex; align-items: center; gap: 5px; min-height: 32px; max-width: 100%; } .past span { max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .past i { font-style: normal; color: var(--gold); white-space: nowrap; }
+.dock button { position: relative; } .dock i { position: absolute; top: 3px; right: calc(50% - 23px); width: 21px; height: 21px; display: grid; place-content: center; border-radius: 11px; background: #ff3355; border: 2px solid #fff; font: 700 13px/1 'Balsamiq Sans', sans-serif; color: #fff; }
 
 /* ── incoming challenge ── */
 #call { position: absolute; inset: 0; display: grid; place-items: center; padding: calc(var(--top) + 12px) 18px calc(var(--bottom) + 16px); pointer-events: auto; overflow: hidden; background: radial-gradient(circle at 50% 42%, #6b1f12e6, #14070be8 72%); animation: fade .16s; }
@@ -298,6 +313,8 @@ svg .f { fill: currentColor; stroke: none; }
 .cine .hud { opacity: 0; transform: translateY(-20px); }
 .cine .hud .btn { pointer-events: none; }
 .cine .teach, .cine .skip { opacity: 0; }
+.teach.later { opacity: 0; }
+.teach.later .hand { animation: none; }
 .opening { position: absolute; left: 14px; right: 14px; bottom: calc(var(--bottom) + 15%); text-align: center; pointer-events: none !important; opacity: 0; text-shadow: 0 4px 0 rgba(0, 0, 0, .3), 0 8px 26px rgba(0, 0, 0, .45); }
 /* Gone before the flight, so nothing covers the map. */
 .cine .opening { animation: opening 1.55s ease-out .1s backwards; }
@@ -684,4 +701,9 @@ h3.row small { color: var(--dim); font-size: 14px; }
 #rate { font-size: 17px; }
 .reel { position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 0 3px rgba(255, 255, 255, .16); }
 .reel i { position: absolute; left: 50%; bottom: calc(var(--bottom) + 26px); width: 13px; height: 13px; margin-left: -6px; border-radius: 50%; background: #ff4d5e; animation: ghost .8s ease-in-out infinite alternate; }
+.beat { position: absolute; left: 50%; translate: -50% 0; bottom: calc(var(--bottom) + 22px); width: calc(100% - 32px); max-width: 360px; } .beat + .reel i { bottom: calc(var(--bottom) + 100px); }
+.panel.dared .note { padding: 0; }
+@media (max-width: 370px) { .panel.dared .pair svg { display: none; } }
+@media (max-height: 700px) and (orientation: portrait) { .panel.dared { gap: 12px; padding: 16px 20px 18px; } .panel.dared .huge { font-size: 54px; } .panel.dared .btn.big { min-height: 60px; } }
+@media (orientation: landscape) and (max-height: 560px) { .panel.dared { gap: 7px; padding: 11px 20px 14px; } .panel.dared > :is(.aim, .note) { grid-column: 1 / -1; } }
 .lead { display: flex; align-items: center; justify-content: center; gap: 12px; min-width: 0; } .lead h2 { margin: 0; }

@@ -101,14 +101,14 @@ export class Effects {
     }
   }
 
-  drawTrail(gl: GL, hex: number, width: number, who = 0, style = '') {
+  drawTrail(gl: GL, hex: number, width: number, who = 0, style = '', alpha = 1) {
     const t = this.trails[who];
     if (style === 'bolt') { this.bolt(gl, t, width); return; }
     if (style === 'comet') width *= 1.35;
     for (let i = 1; i < t.length; i++) {
       const a = t[i - 1], b = t[i], dx = b.x - a.x, dy = b.y - a.y, l = Math.hypot(dx, dy);
       if (l < 0.5 || l > 420) continue;
-      const nx = -dy / l, ny = dx / l, wa = width * (1 - a.t), wb = width * (1 - b.t), solid = style === 'rainbow' || style === 'fire' || style === 'comet' ? 0.85 : 0.5;
+      const nx = -dy / l, ny = dx / l, wa = width * (1 - a.t), wb = width * (1 - b.t), solid = (style === 'rainbow' || style === 'fire' || style === 'comet' ? 0.85 : 0.5) * alpha;
       const tone = (k: number) => (style === 'rainbow' ? hsv((k * 1.2 + i * 0.004) % 1) : style === 'fire' ? mixHex(0xffe27a, 0xff2a10, k) : style === 'comet' ? mixHex(0xffffff, 0x7a5cff, k) : style === 'gem' ? 0xffd257 : hex), ca = rgba(tone(a.t), solid * (1 - a.t)), cb = rgba(tone(b.t), solid * (1 - b.t));
       gl.quad(a.x + nx * wa, a.y + ny * wa, b.x + nx * wb, b.y + ny * wb, b.x - nx * wb, b.y - ny * wb, a.x - nx * wa, a.y - ny * wa, ca, cb, cb, ca);
     }
