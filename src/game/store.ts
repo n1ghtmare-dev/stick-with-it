@@ -1,11 +1,11 @@
 /** Player progress: localStorage first, mirrored to Telegram CloudStorage and merged between devices. */
 import { cloudLoad, cloudSave } from '../platform/telegram.ts';
-import { BOXES, RANK_GIFTS, REF, WEEK, keyOf, roll } from './goods.ts';
+import { BOXES, LEAGUE, RANK_GIFTS, REF, WEEK, keyOf, roll } from './goods.ts';
 import type { Loot, Shelf } from './goods.ts';
 import { LEVELS, PER_WORLD } from './levels.ts';
 import { PARS } from './pars.ts';
 import { TIERS, rankOf } from '../net/rank.ts';
-import type { Look, Refs } from '../net/protocol.ts';
+import type { Look, Refs, Won } from '../net/protocol.ts';
 
 export interface Save {
   v: 1; ts: number;
@@ -25,13 +25,15 @@ export interface Save {
   deal: [day: number, own: string[]];
   /** Cups of random duels as the server last told, and the highest step already celebrated. */
   cups: number; peak: number;
+  /** Has launched in mid-air at least once: the lesson is over. */
+  air: boolean;
 }
 const KEY = 'stick-with-it';
 const fresh = (): Save => ({
   v: 1, ts: 0, lv: [], drops: 0, own: ['drop', ''], skin: 'drop', hat: '',
   set: { snd: true, mus: true, vib: true, inv: false, ghost: true, lang: '' }, climb: 0, daily: [0, 0],
   free: { x: 0, y: 0, cr: [] }, ach: [], gift: [0, 0], stat: { launch: 0, deaths: 0, gems: 0 },
-  trail: '', emo: '', box: [0, 0, 0], dry: 0, got: [], deal: [0, []], cups: 0, peak: 0,
+  trail: '', emo: '', box: [0, 0, 0], dry: 0, got: [], deal: [0, []], cups: 0, peak: 0, air: false,
 });
 
 /** Fills in whatever an older version of the game has not saved yet, settings included. */
@@ -50,7 +52,7 @@ export function merge(a: Save, b: Save): Save {
   }
   const uni = (x: string[], y: string[]) => [...new Set([...x, ...y])];
   return {
-    ...n, lv, own: uni(n.own, o.own), ach: uni(n.ach, o.ach), got: uni(n.got, o.got), peak: Math.max(n.peak, o.peak), climb: Math.max(n.climb, o.climb),
+    ...n, lv, own: uni(n.own, o.own), ach: uni(n.ach, o.ach), got: uni(n.got, o.got), peak: Math.max(n.peak, o.peak), air: n.air || o.air, climb: Math.max(n.climb, o.climb),
     daily: n.daily[0] === o.daily[0] ? [n.daily[0], Math.max(n.daily[1], o.daily[1])] : n.daily[0] > o.daily[0] ? n.daily : o.daily,
     gift: n.gift[0] >= o.gift[0] ? n.gift : o.gift, free: { ...n.free, cr: uni(n.free.cr, o.free.cr) },
     stat: { launch: Math.max(n.stat.launch, o.stat.launch), deaths: Math.max(n.stat.deaths, o.stat.deaths), gems: Math.max(n.stat.gems, o.stat.gems), duel: Math.max(n.stat.duel ?? 0, o.stat.duel ?? 0) },
@@ -88,6 +90,10 @@ export const bits = (m: number) => (m & 1) + ((m >> 1) & 1) + ((m >> 2) & 1);
 export const starsOf = (i: number) => bits(save.lv[i]?.[0] ?? 0);
 export const totalStars = () => LEVELS.reduce((s, _, i) => s + starsOf(i), 0);
 export const unlocked = (i: number) => i === 0 || !!save.lv[i - 1];
+/** The level of the fireflies teaches the mid-air launch by itself. */
+const AIR_LEVEL = 10;
+/** Time to tell about the mid-air launch? After the first launch of a run and for a few more, until the player has done it once. */
+export const airLesson = (s: Save, launches: number) => !s.air && !s.lv[AIR_LEVEL]?.[0] && launches > 0 && launches <= 6;
 /** The solver plays frame-perfect, humans get a little slack. */
 export const parOf = (i: number) => PARS[i] + 1 + Math.floor(PARS[i] / 3);
 
@@ -175,7 +181,7 @@ export function progressGifts(): Present[] {
   return got;
 }
 /** A present for friends that waits until the player comes and takes it. */
-export interface Claim extends Present { id: string; kind: 'friend' | 'step' | 'welcome'; name: string; look: Look }
+export interface Claim extends Present { id: string; kind: 'friend' | 'step' | 'welcome' | 'league'; name: string; look: Look }
 const PLAIN: Look = ['drop', '', ''];
 /** Everything not taken yet: for coming by a friend's link, for each friend who plays, for several friends. */
 export function refClaims(r: Refs): Claim[] {
@@ -185,6 +191,8 @@ export function refClaims(r: Refs): Claim[] {
   for (const s of REF.steps) if (n >= s.n) out.push({ id: `rs${s.n}`, kind: 'step', name: '', look: PLAIN, ru: `Друзей в игре: ${s.n}`, en: `Friends in the game: ${s.n}`, drops: 0, box: -1, key: s.key });
   return out.filter((c) => !save.got.includes(c.id));
 }
+/** Prizes of the weekly league not taken yet. */
+export const leagueClaims = (won: Won[]): Claim[] => won.filter((q) => LEAGUE[q.n - 1] && !save.got.includes('lg' + q.w)).map((q) => ({ id: 'lg' + q.w, kind: 'league', name: '', look: PLAIN, ru: `${q.n} место в лиге недели`, en: `${['1st', '2nd', '3rd'][q.n - 1]} place in the weekly league`, ...LEAGUE[q.n - 1] }));
 /** Hands the present over. Saved before any animation, so closing the game loses nothing. */
 export function takeClaim(c: Claim): boolean {
   const ok = !!once(c.id, c);

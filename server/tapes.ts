@@ -18,6 +18,8 @@ export class Tapes {
   private line: Promise<unknown> = Promise.resolve();
   private waiting = 0;
 
+  /** Too many tapes are waiting: new ones would be turned away. */
+  get full() { return this.waiting >= 20; }
   constructor(dir: string) {
     this.dir = dir;
     mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -40,7 +42,6 @@ export class Tapes {
   /** Daily routes are kept as long as their boards. */
   prune(day: number) { for (const n of [...this.have]) { const m = /-d(\d+)$/.exec(n); if (m && +m[1] < day - 7) this.remove(n); } }
 
-  get full() { return this.waiting >= 20; }
   /** Plays the tape back; null when it is broken or the server is too busy. */
   check(tape: string): Promise<Outcome | null> {
     const q = unpack(tape);
