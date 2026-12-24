@@ -1,6 +1,6 @@
 /** Player progress: localStorage first, mirrored to Telegram CloudStorage and merged between devices. */
 import { cloudLoad, cloudSave } from '../platform/telegram.ts';
-import { BOXES, LEAGUE, RANK_GIFTS, REF, WEEK, keyOf, roll } from './goods.ts';
+import { BOXES, HUNTED, JAR, LEAGUE, RANK_GIFTS, REF, WEEK, jarPay, keyOf, roll } from './goods.ts';
 import type { Loot, Shelf } from './goods.ts';
 import { LEVELS, PER_WORLD } from './levels.ts';
 import { PARS } from './pars.ts';
@@ -25,6 +25,10 @@ export interface Save {
   deal: [day: number, own: string[]];
   /** Cups of random duels as the server last told, and the highest step already celebrated. */
   cups: number; peak: number;
+  /** Luck gathered by chests, the legendary the player hunts for, and what the jar of the day has swallowed. */
+  luck: number; hunt: string; jar: [day: number, raw: number];
+  /** Day of the last chest for duels: one a day at most. */
+  duelBox: number;
   /** Has launched in mid-air at least once: the lesson is over. */
   air: boolean;
 }
@@ -33,7 +37,7 @@ const fresh = (): Save => ({
   v: 1, ts: 0, lv: [], drops: 0, own: ['drop', ''], skin: 'drop', hat: '',
   set: { snd: true, mus: true, vib: true, inv: false, ghost: true, lang: '' }, climb: 0, daily: [0, 0],
   free: { x: 0, y: 0, cr: [] }, ach: [], gift: [0, 0], stat: { launch: 0, deaths: 0, gems: 0 },
-  trail: '', emo: '', box: [0, 0, 0], dry: 0, got: [], deal: [0, []], cups: 0, peak: 0, air: false,
+  trail: '', emo: '', box: [0, 0, 0], dry: 0, got: [], deal: [0, []], cups: 0, peak: 0, luck: 0, hunt: '', jar: [0, 0], duelBox: 0, air: false,
 });
 
 /** Fills in whatever an older version of the game has not saved yet, settings included. */
@@ -41,7 +45,7 @@ export function parse(s: string | null): Save | null {
   if (!s) return null;
   try { const d = JSON.parse(s); const f = fresh(); return d?.v === 1 ? { ...f, ...d, set: { ...f.set, ...d.set } } : null; } catch { return null; }
 }
-/** Progress only ever grows: unlocks are united, spendable drops come from the newer save. */
+/** Progress only ever grows: unlocks are united, spendable drops, chests and the jar that paid them come from the newer save. */
 export function merge(a: Save, b: Save): Save {
   const [n, o] = a.ts >= b.ts ? [a, b] : [b, a];
   const least = (x: number, y: number) => (x && y ? Math.min(x, y) : x || y);
@@ -50,9 +54,9 @@ export function merge(a: Save, b: Save): Save {
     const p = n.lv[i] ?? [0, 0, 0], q = o.lv[i] ?? [0, 0, 0];
     lv.push([p[0] | q[0], least(p[1], q[1]), least(p[2], q[2])]);
   }
-  const uni = (x: string[], y: string[]) => [...new Set([...x, ...y])];
+  const uni = (x: string[], y: string[]) => [...new Set([...x, ...y])], own = uni(n.own, o.own);
   return {
-    ...n, lv, own: uni(n.own, o.own), ach: uni(n.ach, o.ach), got: uni(n.got, o.got), peak: Math.max(n.peak, o.peak), air: n.air || o.air, climb: Math.max(n.climb, o.climb),
+    ...n, lv, own, hunt: own.includes(n.hunt) ? '' : n.hunt, ach: uni(n.ach, o.ach), got: uni(n.got, o.got), peak: Math.max(n.peak, o.peak), air: n.air || o.air, climb: Math.max(n.climb, o.climb),
     daily: n.daily[0] === o.daily[0] ? [n.daily[0], Math.max(n.daily[1], o.daily[1])] : n.daily[0] > o.daily[0] ? n.daily : o.daily,
     gift: n.gift[0] >= o.gift[0] ? n.gift : o.gift, free: { ...n.free, cr: uni(n.free.cr, o.free.cr) },
     stat: { launch: Math.max(n.stat.launch, o.stat.launch), deaths: Math.max(n.stat.deaths, o.stat.deaths), gems: Math.max(n.stat.gems, o.stat.gems), duel: Math.max(n.stat.duel ?? 0, o.stat.duel ?? 0) },
@@ -97,31 +101,44 @@ export const airLesson = (s: Save, launches: number) => !s.air && !s.lv[AIR_LEVE
 /** The solver plays frame-perfect, humans get a little slack. */
 export const parOf = (i: number) => PARS[i] + 1 + Math.floor(PARS[i] / 3);
 
+const jarRaw = () => (save.jar[0] === today() ? save.jar[1] : 0);
+/** Drops in the jar of the day, 0..size. */
+export const jarOf = () => Math.min(jarRaw(), JAR.size);
+/** Pays for endless work (climbs, the daily route, duels, the open world, repeated finishes) through the jar. `full` comes once a day, its chest is in the pocket already. The caller saves. */
+export function earn(n: number): { paid: number; full: Present | null } {
+  const was = jarRaw(), raw = was + n, paid = jarPay(raw) - jarPay(was);
+  save.jar = [today(), raw]; save.drops += paid;
+  if (was >= JAR.size || raw < JAR.size) return { paid, full: null };
+  save.box[JAR.box]++;
+  return { paid, full: { ru: 'Копилка дня полна', en: 'The jar of the day is full', drops: 0, box: JAR.box } };
+}
+
 export function finishLevel(i: number, mask: number, launches: number, ms: number) {
   const old = save.lv[i] ?? [0, 0, 0], gained = mask & ~old[0];
-  let reward = 3;
-  if (gained & 1) reward += 15;
-  if (gained & 2) reward += 15;
-  if (gained & 4) reward += 20;
+  let first = 0;
+  if (gained & 1) first += 15;
+  if (gained & 2) first += 15;
+  if (gained & 4) first += 20;
   while (save.lv.length < i) save.lv.push([0, 0, 0]);
   const record = !!old[2] && ms < old[2];
   save.lv[i] = [old[0] | mask, old[1] ? Math.min(old[1], launches) : launches, old[2] ? Math.min(old[2], ms) : ms];
-  save.drops += reward;
+  save.drops += first;
+  const { paid, full } = earn(3);
   persist();
-  return { reward, gained, record };
+  return { reward: first + paid, gained, record, full };
 }
 
-export interface Ach { id: string; ru: string; en: string; dru: string; den: string; prize: number; ok: () => boolean }
+export interface Ach { id: string; ru: string; en: string; dru: string; den: string; prize: number; ok: () => boolean; /** A thing for the feat, as shelf:id. */ key?: string }
 export const ACHS: Ach[] = [
   { id: 'first', ru: 'Прилип!', en: 'Stuck!', dru: 'Пройди первый уровень', den: 'Finish the first level', prize: 20, ok: () => starsOf(0) > 0 },
   { id: 'w1', ru: 'Дитя каньона', en: 'Canyon Kid', dru: 'Пройди весь каньон', den: 'Finish the canyon', prize: 50, ok: () => !!save.lv[5]?.[0] },
   { id: 'w3', ru: 'Ледокол', en: 'Icebreaker', dru: 'Пройди весь ледник', den: 'Finish the glacier', prize: 100, ok: () => !!save.lv[17]?.[0] },
   { id: 'w5', ru: 'До конца', en: 'Stuck With It', dru: 'Пройди все 30 уровней', den: 'Finish all 30 levels', prize: 300, ok: () => !!save.lv[29]?.[0] },
   { id: 's30', ru: 'Звездочёт', en: 'Stargazer', dru: 'Собери 30 звёзд', den: 'Collect 30 stars', prize: 100, ok: () => totalStars() >= 30 },
-  { id: 's90', ru: 'Идеальная липкость', en: 'Perfectly Sticky', dru: 'Собери все 90 звёзд', den: 'Collect all 90 stars', prize: 1000, ok: () => totalStars() >= 90 },
+  { id: 's90', ru: 'Идеальная липкость', en: 'Perfectly Sticky', dru: 'Собери все 90 звёзд', den: 'Collect all 90 stars', prize: 1000, ok: () => totalStars() >= 90, key: 'hat:crown' },
   { id: 'c100', ru: 'Сотня', en: 'Hundred', dru: 'Поднимись на 100 м', den: 'Climb 100 m', prize: 40, ok: () => save.climb >= 100 },
   { id: 'c300', ru: 'Выше облаков', en: 'Above the Clouds', dru: 'Поднимись на 300 м', den: 'Climb 300 m', prize: 150, ok: () => save.climb >= 300 },
-  { id: 'c1000', ru: 'Стратосфера', en: 'Stratosphere', dru: 'Поднимись на 1000 м', den: 'Climb 1000 m', prize: 600, ok: () => save.climb >= 1000 },
+  { id: 'c1000', ru: 'Стратосфера', en: 'Stratosphere', dru: 'Поднимись на 1000 м', den: 'Climb 1000 m', prize: 600, ok: () => save.climb >= 1000, key: 'skin:void' },
   { id: 'f1', ru: 'Первый кристалл', en: 'First Crystal', dru: 'Найди кристалл в свободном мире', den: 'Find a crystal in the free world', prize: 40, ok: () => save.free.cr.length >= 1 },
   { id: 'f10', ru: 'Геолог', en: 'Geologist', dru: 'Найди 10 кристаллов', den: 'Find 10 crystals', prize: 250, ok: () => save.free.cr.length >= 10 },
   { id: 'f30', ru: 'Картограф', en: 'Cartographer', dru: 'Найди 30 кристаллов', den: 'Find 30 crystals', prize: 800, ok: () => save.free.cr.length >= 30 },
@@ -146,10 +163,12 @@ export const boxes = () => save.box[0] + save.box[1] + save.box[2];
 export function openBox(kind: number): Loot | null {
   if (save.box[kind] < 1) return null;
   save.box[kind]--;
-  const loot = roll(kind, save.own, save.dry);
+  const loot = roll(kind, save.own, save.dry, Math.random, save.luck, save.hunt);
   save.drops += loot.drops;
   if (loot.item) save.own.push(keyOf(loot.item.shelf, loot.item.id));
-  save.dry = loot.item ? 0 : save.dry + 1;
+  // Drops in place of a thing are a find too.
+  save.dry = loot.item || loot.refund ? 0 : save.dry + 1; save.luck = loot.luck;
+  if (save.own.includes(save.hunt)) save.hunt = '';
   persist();
   return loot;
 }
@@ -158,6 +177,12 @@ export function buyBox(kind: number): boolean {
   save.drops -= BOXES[kind].price; save.box[kind]++;
   persist();
   return true;
+}
+
+/** Sets the legendary to hunt for; an empty, unknown or owned key takes the target off. */
+export function setHunt(key: string) {
+  save.hunt = HUNTED.some((w) => keyOf(w.shelf, w.id) === key) && !save.own.includes(key) ? key : '';
+  persist();
 }
 
 export interface Present { ru: string; en: string; drops: number; box: number; /** Things, as shelf:id. */ key?: string }
@@ -170,14 +195,23 @@ function once(id: string, p: Present): Present | null {
   if (p.key && !save.own.includes(p.key)) save.own.push(p.key);
   return p;
 }
-/** Chests for progress: a finished world, every 15 stars, every third duel won. */
+/** Chests for progress: a finished world, every 15 stars, every third duel won but only one a day. Things for feats, also for those who did them long ago. */
 export function progressGifts(): Present[] {
   const out: (Present | null)[] = [], stars = totalStars(), duels = Math.floor((save.stat.duel ?? 0) / 3);
+  let spent = false;
   for (let w = 0; w * PER_WORLD < LEVELS.length; w++) if (Array.from({ length: PER_WORLD }, (_, i) => save.lv[w * PER_WORLD + i]?.[0]).every(Boolean)) out.push(once(`w${w}`, { ru: 'Мир пройден', en: 'World finished', drops: 0, box: 1 }));
   for (let s = 15; s <= stars; s += 15) out.push(once(`s${s}`, { ru: `${s} звёзд`, en: `${s} stars`, drops: 0, box: s % 45 ? 0 : 2 }));
-  for (let d = 1; d <= duels; d++) out.push(once(`d${d}`, { ru: `${d * 3} побед в дуэлях`, en: `${d * 3} duels won`, drops: 0, box: 0 }));
+  // The other threes of the day are spent, not put off: a friend who loses on purpose must not fill weeks ahead.
+  for (let d = 1; d <= duels; d++) {
+    const paid = save.duelBox === today(), p = once(`d${d}`, { ru: `Побед в дуэлях: ${d * 3}`, en: `${d * 3} duels won`, drops: 0, box: paid ? -1 : 0 });
+    if (p) { spent = true; if (!paid) { save.duelBox = today(); out.push(p); } }
+  }
+  for (const a of ACHS) if (a.key && save.ach.includes(a.id)) {
+    const had = save.own.includes(a.key), p = once(`a:${a.id}`, { ru: `Подвиг: ${a.ru}`, en: `Feat: ${a.en}`, drops: 0, box: -1, key: a.key });
+    if (!had) out.push(p);
+  }
   const got = out.filter((p) => p !== null);
-  if (got.length) persist();
+  if (got.length || spent) persist();
   return got;
 }
 /** A present for friends that waits until the player comes and takes it. */

@@ -8,7 +8,7 @@ import { haptic } from '../platform/telegram.ts';
 import { any, calm, rnd } from './party.ts';
 import type { Party } from './party.ts';
 
-export interface ChestText { tap: string; name: string; rarity: string; /** Picture of the thing, as HTML. */ pic: string }
+export interface ChestText { tap: string; name: string; rarity: string; /** Why this very thing is a feast; empty for the rest. */ cheer: string; /** Picture of the thing, as HTML. */ pic: string }
 const KNOCKS = 3;
 /** Glow before the truth comes out, by kind of chest. */
 const AURA = ['#ffb84a', '#58c8ff', '#ff6be8'];
@@ -117,8 +117,9 @@ export class ChestShow {
 
   private reveal(rare: number) {
     const g = this.party, card = this.$('.prize');
-    card.innerHTML = `<div class="flip"><div class="back">?</div><div class="front"><div class="shine"></div><div class="thing">${this.text.pic}</div></div></div><strong></strong><small></small>`;
+    card.innerHTML = `<div class="flip"><div class="back">?</div><div class="front"><div class="shine"></div><div class="thing">${this.text.pic}</div></div></div>${this.text.cheer ? '<em></em>' : ''}<strong></strong><small></small>`;
     card.querySelector('strong')!.textContent = this.text.name; card.querySelector('small')!.textContent = this.text.rarity;
+    if (this.text.cheer) card.querySelector('em')!.textContent = this.text.cheer;
     this.root.classList.add('shown', `r${rare}`);
     sound.play('air');
     // The card spins up as a riddle; legends take a breath before they show themselves.
@@ -136,7 +137,8 @@ export class ChestShow {
   private finish() { this.root.classList.add('done'); this.done(); }
 }
 
-export const chestHtml = (kind: number, wallet: string) => `<div class="bar">${wallet}</div><div class="halo"></div>
+/** `luck` is the line that shows up at the very end; its place is always kept, so nothing gives the prize away. */
+export const chestHtml = (kind: number, wallet: string, luck: string) => `<div class="bar">${wallet}</div><div class="halo"></div>
   <div class="prize"></div>
   <div class="box"><img class="shut" src="${art(BOXES[kind].art)}" alt=""><img class="wide" src="${art(BOXES[kind].art + '_open')}" alt=""><i class="lock"></i></div>
-  <div class="sum"><img src="${art('gem')}" alt=""><b></b></div><p class="hint"></p><div class="acts"></div>`;
+  <div class="sum"><img src="${art('gem')}" alt=""><b></b></div><div class="luck">${luck}</div><p class="hint"></p><div class="acts"></div>`;

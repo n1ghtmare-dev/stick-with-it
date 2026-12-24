@@ -11,11 +11,11 @@ import { PROTOCOL } from '../net/protocol.ts';
 import type { Ask, BoardKind, BoardRow, BoardView, ClientMsg, Friend, Look, PassRow, LeagueView, Player, Profile, Refs, ServerMsg, Won } from '../net/protocol.ts';
 import { Practice } from '../net/practice.ts';
 import { TIERS, heightOf, rankName, rankOf } from '../net/rank.ts';
-import { BOXES, HATS, LEAGUE, RANK_GIFTS, RARITY, REF, SKINS, TRAILS, WARES, WEEK, dealsOf, keyOf } from '../game/goods.ts';
-import type { Shelf, Ware } from '../game/goods.ts';
+import { BOXES, HATS, HUNTED, JAR, LEAGUE, LUCK, PITY, PRICES, RANK_GIFTS, RARITY, REF, SKINS, TRAILS, WARES, WEEK, chancesOf, dealsOf, keyOf } from '../game/goods.ts';
+import type { From, Shelf, Ware } from '../game/goods.ts';
 import { LEVELS, PER_WORLD, WORLDS } from '../game/levels.ts';
-import { ACHS, airLesson, boxes, buyBox, checkAchievements, finishLevel, giftReady, leagueClaims, openBox, owns, parOf, persist, progress, progressGifts, rankGifts, refClaims, refCount, save, starsOf, streakDay, takeClaim, takeGift, today, totalStars, unlocked, wipe } from '../game/store.ts';
-import type { Claim, Present } from '../game/store.ts';
+import { ACHS, airLesson, boxes, buyBox, checkAchievements, earn, finishLevel, giftReady, jarOf, leagueClaims, openBox, owns, parOf, persist, progress, progressGifts, rankGifts, refClaims, refCount, save, setHunt, starsOf, streakDay, takeClaim, takeGift, today, totalStars, unlocked, wipe } from '../game/store.ts';
+import type { Ach, Claim, Present } from '../game/store.ts';
 import { postStory } from '../platform/story.ts';
 import type { Card } from '../platform/story.ts';
 import { unpack } from '../game/tape.ts';
@@ -77,6 +77,10 @@ const STREAK: Record<string, [string, string, string]> = { '': ['#35dcff', '#117
 /** Time left of a long wait: days and hours. */
 const daysLeft = (ms: number, ru: boolean) => { const h = Math.ceil(ms / 3600_000), d = Math.floor(h / 24); return d ? `${d} ${ru ? 'д' : 'd'}${h % 24 ? ` ${h % 24} ${ru ? 'ч' : 'h'}` : ''}` : hours(ms, ru); };
 const hours = (ms: number, ru: boolean) => { const m = Math.ceil(ms / 60000); return m > 90 ? `${Math.round(m / 60)} ${ru ? 'ч' : 'h'}` : `${m} ${ru ? 'мин' : 'min'}`; };
+/** Headings of the shelves, by rarity. */
+const RANGE: [string, string][] = [['Обычные', 'Common'], ['Редкие', 'Rare'], ['Эпические', 'Epic'], ['Легендарные', 'Legendary']];
+/** Russian word for a number: 1 сундук, 2 сундука, 5 сундуков. */
+const many = (n: number, one: string, few: string, lot: string) => (n % 10 === 1 && n % 100 !== 11 ? one : n % 10 > 1 && n % 10 < 5 && (n % 100 < 10 || n % 100 > 20) ? few : lot);
 type Tab = 'box' | Shelf;
 const hex = (n: number) => '#' + n.toString(16).padStart(6, '0');
 
@@ -94,7 +98,7 @@ export class UI {
   private friends: Friend[] | null = null;
   private room: { code: string; you: number; players: Player[]; live: boolean; round: number; over: boolean; rnd?: boolean; fr?: boolean } | null = null;
   private score: [number, number] = [0, 0];
-  private view: 'menu' | 'crew' | 'week' | 'who' | 'lobby' | 'seek' | 'wait' | 'play' | 'end' | '' = '';
+  private view: 'menu' | 'crew' | 'week' | 'who' | 'lobby' | 'seek' | 'wait' | 'play' | 'end' | 'done' | '' = '';
   /** What the server knows about the player. */
   private me = { tg: false, bell: false, refs: { code: '', by: '', list: [] } as Refs, won: [] as Won[] };
   private asks: Ask[] = [];
@@ -157,7 +161,8 @@ export class UI {
       toast: (ru, en) => this.toast(this.t(ru, en)),
       passed: (m) => { const h = document.getElementById('hm'); if ((m.own || m.beat) && h) { h.classList.add('gold'); this.toast(m.beat ? `${esc(m.name)} ${this.t('позади!', 'is behind!')}` : this.t('Новый рекорд!', 'New best!'), STAR); } },
       tapeEnd: () => this.credits(),
-      crystal: (n) => { this.toast(`${this.t('Кристалл', 'Crystal')} №${n}  +25`, CRYSTAL); this.achievements(); },
+      crystal: (n, paid) => { this.toast(`${this.t('Кристалл', 'Crystal')} №${n}  +${paid}`, CRYSTAL); this.achievements(); },
+      full: (p) => this.boast(p),
     };
     game.hooks.net = (m, now) => this.tell(m, now);
     game.hooks.duelDead = (m, k) => this.tell({ t: 'dead', m, k, round: this.room?.round ?? 0 }, true);
@@ -210,14 +215,13 @@ export class UI {
   /** Presents wait for a calm moment. */
   private presents(list: Present[]) {
     this.pending.push(...list);
-    if (!this.pending.length || (this.g.mode !== 'menu' && this.view !== 'end')) return;
-    const all = this.pending.splice(0), chest = (k: number) => `<img src="${art(BOXES[k].art)}" alt="">`;
-    all.slice(0, 3).forEach((p, i) => setTimeout(() => {
-      this.toast(`${esc(this.t(p.ru, p.en))}${p.drops ? ` +${p.drops}` : ''}${p.key ? ` · ${this.nameOf(p.key)}` : ''}`, p.box >= 0 ? chest(p.box) : GEM); sound.play('buy'); haptic('success');
-    }, 400 + i * 1000));
-    if (all.length > 3) setTimeout(() => this.toast(this.t(`И ещё подарков: ${all.length - 3}`, `And ${all.length - 3} more presents`), chest(1)), 3400);
+    if (!this.pending.length || (this.g.mode !== 'menu' && this.view !== 'end' && this.view !== 'done')) return;
+    const all = this.pending.splice(0);
+    all.slice(0, 3).forEach((p, i) => setTimeout(() => this.boast(p), 400 + i * 1000));
+    if (all.length > 3) setTimeout(() => this.toast(this.t(`И ещё подарков: ${all.length - 3}`, `And ${all.length - 3} more presents`), pic(BOXES[1].art)), 3400);
     this.pocket();
   }
+  private boast(p: Present) { this.toast(`${esc(this.t(p.ru, p.en))}${p.drops ? ` +${p.drops}` : ''}${p.key ? ` · ${this.nameOf(p.key)}` : ''}`, p.box >= 0 ? pic(BOXES[p.box].art) : GEM); sound.play('buy'); haptic('success'); }
   private nameOf(key: string) { const [shelf, id] = key.split(':'), g = this.goods(shelf as Shelf).find((q) => q.id === id); return g ? this.t(g.ru, g.en) : ''; }
   private goods(shelf: Shelf): { id: string; ru: string; en: string }[] { return shelf === 'skin' ? SKINS : shelf === 'hat' ? HATS : shelf === 'trail' ? TRAILS : EMOS; }
   /** Keeps the number on the chest button true. */
@@ -294,25 +298,36 @@ export class UI {
     if (this.g.mode !== 'menu') this.g.playMenu();
     const back = () => this.menu(false), worn = { skin: save.skin, hat: save.hat, trail: save.trail, emo: save.emo }[tab], sel = pick || worn, deals = this.deals();
     const acts: Record<string, () => void> = { back, ...this.tabActs() }, list = tab === 'emo' ? EMOS : this.goods(tab);
-    const tiles = list.map((g, i) => {
-      const w = WARES.find((q) => q.shelf === tab && q.id === g.id), own = owns(tab, g.id, w?.price ?? 0), deal = deals.find((d) => d.ware === w && !own);
+    const rows = list.map((g, i) => ({ g, i, w: WARES.find((q) => q.shelf === tab && q.id === g.id) }));
+    const tile = ({ g, i, w }: (typeof rows)[number]) => {
+      const own = owns(tab, g.id, w?.price ?? 0), deal = deals.find((d) => d.ware === w && !own);
       acts['b' + i] = () => {
         const y = this.screen.querySelector('.goods')!.scrollTop;
         if (own) { this.wear(tab, tab === 'emo' && worn === g.id ? '' : g.id); this.shop(tab, g.id, y); } else this.shop(tab, g.id, y);
         if (tab === 'emo') this.sample(i);
       };
-      return `<button class="good ${sel === g.id ? 'on' : ''}" data-a="b${i}" style="--r:${w ? RARITY[w.rarity].c : 'transparent'}">${this.picture(tab, g.id)}<span class="nm">${this.t(g.ru, g.en)}</span>${this.price(w, own, tab === 'emo' ? !!worn && worn === g.id : worn === g.id, deal?.price)}${deal ? `<i class="off">−${deal.off}%</i>` : ''}</button>`;
+      return `<button class="good r${w?.rarity ?? 0} ${sel === g.id ? 'on' : ''}" data-a="b${i}" style="--r:${w ? RARITY[w.rarity].c : 'transparent'}">${this.picture(tab, g.id)}<span class="nm">${this.t(g.ru, g.en)}</span>${this.price(w, own, tab === 'emo' ? !!worn && worn === g.id : worn === g.id, deal?.price)}${deal ? `<i class="off">−${deal.off}%</i>` : ''}</button>`;
+    };
+    // One shelf for each rarity: its colour and its price are read from the heading. The free thing comes first.
+    const tiles = RARITY.map((q, r) => {
+      const set = rows.filter((x) => (x.w?.rarity ?? 0) === r).sort((a, b) => +!!a.w - +!!b.w), all = set.filter((x) => x.w), have = all.filter((x) => owns(tab, x.g.id)).length;
+      return set.length ? `<h3 class="range" style="--r:${q.c}">${this.t(...RANGE[r])}<i>${this.t(`${have} из ${all.length}`, `${have} of ${all.length}`)}</i><span>${r < 3 ? GEM + PRICES[r] : this.t('не продаются', 'not for sale')}</span></h3>${set.map(tile).join('')}` : '';
     }).join('');
     const g = list.find((q) => q.id === sel), w = WARES.find((q) => q.shelf === tab && q.id === sel), own = !g || owns(tab, sel, w?.price ?? 0), emo = tab === 'emo';
     this.show(this.header(this.t('Магазин', 'Shop')) + `<div class="window ${emo ? 'plain' : ''}">${emo ? `<div class="panel bare"><div class="ring"><div class="who" id="f0">${this.portrait(save.skin, save.hat, 'happy')}</div><div class="who" id="f1">${this.portrait('peach', 'cap', 'sad')}</div></div></div>` : ''}
         ${g && (sel || !emo) ? `<div class="tag"><b>${this.t(g.ru, g.en)}</b>${w ? `<small style="color:${RARITY[w.rarity].c}">${this.t(RARITY[w.rarity].ru, RARITY[w.rarity].en)}</small>` : ''}</div>` : `<div class="tag"><small>${this.t('Нажми на реакцию. Купленная всегда под рукой', 'Tap a reaction. A bought one is always at hand')}</small></div>`}</div>
       <div class="sheet">${this.tabs(tab)}<div class="scroll goods">${tiles}</div>${own ? '' : `<div class="buy">${this.buyButton(w!, deals.find((d) => d.ware === w)?.price, acts, tab)}</div>`}</div>`, 'stage', acts, back);
     const box = this.screen.querySelector('.goods')!;
-    if (scroll >= 0) { box.scrollTop = scroll; this.screen.style.animation = 'none'; } else this.screen.querySelector('.good.on')?.scrollIntoView({ block: 'center' });
+    if (scroll >= 0) { box.scrollTop = scroll; this.screen.style.animation = 'none'; } else this.centre(box, '.good.on');
     if (!emo) {
       const q = this.screen.querySelector('.window')!.getBoundingClientRect();
       this.g.stage = { skin: tab === 'skin' ? sel : save.skin, hat: tab === 'hat' ? sel : save.hat, trail: tab === 'trail' ? sel : save.trail, x: (q.left + q.width / 2) / innerWidth, y: (q.top + q.height * 0.62) / innerHeight };
     }
+  }
+  /** Scrolls a list to one of its items, and nothing else around the list. */
+  private centre(box: Element, q: string) {
+    const r = box.querySelector(q)?.getBoundingClientRect(), b = box.getBoundingClientRect();
+    if (r) box.scrollTop += r.top - b.top - (b.height - r.height) / 2;
   }
   private tabActs() { return { t_box: () => this.shop('box'), t_skin: () => this.shop('skin'), t_hat: () => this.shop('hat'), t_trail: () => this.shop('trail'), t_emo: () => this.shop('emo') }; }
   private tabs(on: Tab) {
@@ -333,17 +348,35 @@ export class UI {
   private price(w: Ware | undefined, own: boolean, on: boolean, deal?: number) {
     if (on) return `<span class="cost has">${this.t('надето', 'wearing')}</span>`;
     if (own) return `<span class="cost has">${this.t('надеть', 'wear')}</span>`;
-    if (w!.from) return `<span class="cost how">${w!.from === 'box' ? this.t('в сундуке', 'in chests') : w!.from === 'ref' ? this.t('за друзей', 'for friends') : w!.from === 'league' ? this.t('в лиге', 'in the league') : this.t('за ранг', 'for a rank')}</span>`;
-    return `<span class="cost">${GEM}${deal ? `<s>${w!.price}</s>${deal}` : w!.price}</span>`;
+    if (w!.from) {
+      const how: Record<From, string> = { box: keyOf(w!.shelf, w!.id) === save.hunt ? this.t('твоя цель', 'your target') : this.t('в сундуке', 'in chests'), ref: this.t('за друзей', 'for friends'), rank: this.t('за ранг', 'for a rank'), league: this.t('в лиге', 'in the league'), feat: this.t('за подвиг', 'for a feat') };
+      return `<span class="cost how">${how[w!.from]}</span>`;
+    }
+    return deal ? `<span class="cost"><s>${w!.price}</s><em>${GEM}${deal}</em></span>` : `<span class="cost">${GEM}${w!.price}</span>`;
   }
   /** One clear action for the thing being tried on. */
   private buyButton(w: Ware, deal: number | undefined, acts: Record<string, () => void>, tab: Shelf) {
-    const cost = deal ?? w.price, lack = cost - save.drops, step = REF.steps.find((s) => s.key === keyOf(w.shelf, w.id)), tier = RANK_GIFTS.findIndex((r) => r.key === keyOf(w.shelf, w.id)), place = 1 + LEAGUE.findIndex((r) => r.key === keyOf(w.shelf, w.id));
+    const cost = deal ?? w.price, lack = cost - save.drops, key = keyOf(w.shelf, w.id), here = () => this.shop(tab, w.id);
+    if (w.from) {
+      const step = REF.steps.find((s) => s.key === key), tier = TIERS[RANK_GIFTS.findIndex((r) => r.key === key)], place = 1 + LEAGUE.findIndex((r) => r.key === key), a = ACHS.find((q) => q.key === key), n = step ? Math.min(refCount(this.me.refs), step.n) : 0;
+      const aim = () => {
+        const y = this.screen.querySelector('.goods')!.scrollTop;
+        setHunt(key); sound.play('reveal', 2); haptic('success');
+        this.shop(tab, w.id, y);
+        this.toast(this.t('Следующая легендарка из сундука будет твоей целью', 'The next legendary from a chest will be your target'));
+      };
+      // What the button says and where it leads, for every way to get a thing.
+      const ways: Record<From, () => [string, () => void]> = {
+        box: () => (save.hunt === key ? [I.box + this.t('Твоя цель: к сундукам', 'Your target: to the chests'), () => this.shop('box')] : [I.star + this.t('Сделать целью', 'Make it my target'), aim]),
+        ref: () => [I.crew + this.t(`Друзей в игре: ${n} из ${step!.n}`, `Friends in the game: ${n} of ${step!.n}`), () => this.crew(here)],
+        rank: () => [I.cup + this.t(`За ранг «${tier.ru}»`, `For the ${tier.en} rank`), () => this.road(here)],
+        league: () => [I.cup + this.t(`За ${place} место в лиге недели`, `For place ${place} in the weekly league`), () => this.board('week')],
+        feat: () => [`${I.cup}<span>${a ? this.t(`Подвиг: ${a.dru[0].toLowerCase()}${a.dru.slice(1)}`, `Feat: ${a.den[0].toLowerCase()}${a.den.slice(1)}`) : this.t('За подвиг', 'For a feat')}${a ? `<small>${this.sofar(a)}</small>` : ''}</span>`, () => this.ach(here, key)],
+      }, [label, go] = ways[w.from]();
+      acts.buy = go;
+      return `<button class="btn wide ${w.from === 'box' && save.hunt !== key ? 'blue' : 'teal'} ${w.from === 'feat' ? 'feat' : ''}" data-a="buy">${label}</button>`;
+    }
     acts.buy = () => {
-      if (w.from === 'box') { this.shop('box'); return; }
-      if (w.from === 'ref') { this.crew(() => this.shop(tab, w.id)); return; }
-      if (w.from === 'league') { this.board('week'); return; }
-      if (w.from === 'rank') { this.road(() => this.shop(tab, w.id)); return; }
       if (save.drops < cost) { sound.play('deny'); haptic('error'); this.crew(() => this.shop(tab, w.id)); this.toast(this.t(`Не хватает ${cost - save.drops}`, `${cost - save.drops} more needed`), GEM); return; }
       const y = this.screen.querySelector('.goods')!.scrollTop;
       save.drops -= cost; save.own.push(keyOf(w.shelf, w.id)); this.wear(w.shelf, w.id);
@@ -352,9 +385,10 @@ export class UI {
       const q = this.screen.querySelector('.window')!.getBoundingClientRect();
       this.party.cheer(q.left + q.width / 2, q.top + q.height * 0.6, RARITY[w.rarity].c);
     };
-    if (w.from) return `<button class="btn teal wide" data-a="buy">${w.from === 'box' ? `${I.box}${this.t('Только в сундуках', 'Only in chests')}` : w.from === 'ref' ? `${I.crew}${this.t(`Друзей в игре: ${Math.min(refCount(this.me.refs), step!.n)} из ${step!.n}`, `Friends in the game: ${Math.min(refCount(this.me.refs), step!.n)} of ${step!.n}`)}` : w.from === 'league' ? `${I.cup}${this.t(`За ${place} место в лиге недели`, `For place ${place} in the weekly league`)}` : `${I.cup}${this.t(`За ранг «${TIERS[tier].ru}»`, `For the ${TIERS[tier].en} rank`)}`}</button>`;
     return lack > 0 ? `<button class="btn teal wide" data-a="buy">${this.t('Не хватает', 'You need')} ${GEM}${lack}</button>` : `<button class="btn blue wide" data-a="buy">${this.t('Купить', 'Buy')} ${GEM}${cost}</button>`;
   }
+  /** How far a feat of stars or metres has come; its number is in the id. */
+  private sofar(a: Ach) { const n = Number(a.id.slice(1)); return a.id[0] === 's' ? this.t(`${totalStars()} из ${n}`, `${totalStars()} of ${n}`) : this.t(`${Math.min(save.climb, n)} из ${n} м`, `${Math.min(save.climb, n)} of ${n} m`); }
   private wear(shelf: Shelf, id: string) {
     if (shelf === 'skin') save.skin = id; else if (shelf === 'hat') save.hat = id; else if (shelf === 'trail') save.trail = id; else save.emo = id;
     persist(); this.look();
@@ -365,42 +399,84 @@ export class UI {
   /* ───────────── chests ───────────── */
 
   private chests() {
-    const back = () => this.menu(false), acts: Record<string, () => void> = { back, ...this.tabActs(), crew: () => this.crew(() => this.chests()) }, day = streakDay(), ready = giftReady(), ru = this.lang === 'ru';
+    const back = () => this.menu(false), acts: Record<string, () => void> = { back, ...this.tabActs(), crew: () => this.crew(() => this.chests()), hunt: () => this.hunting() }, day = streakDay(), ready = giftReady(), ru = this.lang === 'ru';
     acts.gift = () => { const k = takeGift(); this.unpack(k); };
     const week = WEEK.map((k, i) => `<span class="${i + 1 < day || (i + 1 === day && !ready) ? 'had' : i + 1 === day ? 'now' : ''}"><img src="${art(BOXES[k].art)}" alt="">${i + 1}</span>`).join('');
-    const cards = BOXES.map((b, k) => {
+    const rest = this.wanted(), cards = BOXES.map((b, k) => {
       const n = save.box[k];
       acts['c' + k] = () => {
         if (!save.box[k] && !buyBox(k)) { sound.play('deny'); haptic('error'); this.toast(this.t(`Не хватает ${b.price - save.drops}`, `${b.price - save.drops} more needed`), GEM); return; }
         this.unpack(k);
       };
-      return `<button class="casket k${k} ${n ? 'have' : ''}" data-a="c${k}">${n ? `<i>${n}</i>` : ''}<img src="${art(b.art)}" alt=""><b>${this.t(b.ru, b.en)}</b><small>${this.t('вещь', 'item')} ${Math.round(b.item * 100)}%</small><span class="${n ? 'open' : ''}">${n ? this.t('Открыть', 'Open') : `${GEM}${b.price}`}</span></button>`;
+      return `<button class="casket k${k} ${n ? 'have' : ''}" data-a="c${k}">${n ? `<i>${n}</i>` : ''}<img src="${art(b.art)}" alt=""><b>${this.t(b.ru, b.en)}</b>${rest ? `<small><em>${this.pct(chancesOf(k)[3])}</em>${this.t('легендарка', 'legendary')}</small><small>${this.t(`+${b.luck} удачи`, `+${b.luck} luck`)}</small>` : `<small><em>${this.pct(b.item * 100)}</em>${this.t('вещь', 'item')}</small>`}<span class="${n ? 'open' : ''}">${n ? this.t('Открыть', 'Open') : `${GEM}${b.price}`}</span></button>`;
     }).join('');
     const deals = this.deals().map((d, i) => {
       const own = save.own.includes(keyOf(d.ware.shelf, d.ware.id)), g = this.goods(d.ware.shelf).find((q) => q.id === d.ware.id)!;
       acts['d' + i] = () => this.shop(d.ware.shelf, d.ware.id);
-      return `<button class="good" data-a="d${i}" style="--r:${RARITY[d.ware.rarity].c}">${this.picture(d.ware.shelf, d.ware.id)}<span class="nm">${this.t(g.ru, g.en)}</span>${this.price(d.ware, own, false, d.price)}${own ? '' : `<i class="off">−${d.off}%</i>`}</button>`;
+      return `<button class="good r${d.ware.rarity}" data-a="d${i}" style="--r:${RARITY[d.ware.rarity].c}">${this.picture(d.ware.shelf, d.ware.id)}<span class="nm">${this.t(g.ru, g.en)}</span>${this.price(d.ware, own, false, d.price)}${own ? '' : `<i class="off">−${d.off}%</i>`}</button>`;
     }).join(''), night = new Date();
     night.setHours(24, 0, 0, 0);
     this.show(this.header(this.t('Магазин', 'Shop')) + `<div class="sheet full">${this.tabs('box')}<div class="scroll">
       <section class="daily ${ready ? 'ready' : ''}"><div class="week">${week}</div>${ready ? `<button class="btn blue wide" data-a="gift">${this.t('Сундук за сегодня', 'Chest of the day')}</button>` : `<p class="note">${this.t('Завтра будет новый сундук', 'A new chest comes tomorrow')}</p>`}</section>
+      ${this.huntCard()}
       <div class="caskets">${cards}</div>
+      ${this.odds()}
+      ${this.jar(true)}
       ${deals ? `<h3 class="row">${this.t('Скидки дня', 'Deals of the day')}<small>${hours(+night - Date.now(), ru)}</small></h3><div class="deals">${deals}</div>` : ''}
       <button class="item call" data-a="crew">${I.crew}<div>${this.t('Позови друга', 'Invite a friend')}<small>${this.t(`+${REF.drops} капель и сундук`, `+${REF.drops} drops and a chest`)}</small></div><img src="${art('box2')}" alt=""></button></div></div>`, 'solid', acts, back);
   }
+  private pct(n: number) { return `${Math.round(n * 10) / 10}%`.replace('.', this.lang === 'ru' ? ',' : '.'); }
+  /** The legendary being hunted for and the luck that brings it closer. */
+  private huntCard() {
+    const w = HUNTED.find((q) => keyOf(q.shelf, q.id) === save.hunt), rest = this.wanted(), n = Math.max(1, Math.ceil((LUCK - save.luck) / BOXES[2].luck));
+    if (!rest) return `<button class="hunt" data-a="hunt"><span class="quarry">${pic('star')}</span><div><b>${this.t('Все легендарки твои!', 'All legendaries are yours!')}</b><small>${this.t('В сундуках их больше не осталось', 'There are none left in the chests')}</small></div></button>`;
+    return `<button class="hunt" data-a="hunt"><span class="quarry ${w ? '' : 'none'}">${w ? this.picture(w.shelf, w.id) : '?'}</span><div><small>${w ? this.t('Твоя цель', 'Your target') : this.t('Какую легендарку хочешь?', 'Which legendary do you want?')}</small><b>${w ? this.nameOf(save.hunt) : this.t('Выбери цель', 'Choose a target')}</b>
+      <div class="prog"><i style="width:${Math.min(1, save.luck / LUCK) * 100}%"></i></div><small class="much">${this.t('Удача', 'Luck')} <em>${save.luck}/${LUCK}</em></small></div>${I.next}
+      <p>${n === 1 ? this.t('Легендарка точно в следующем легендарном сундуке', 'A legendary is certain in the next legendary chest') : this.t(`Легендарка точно через ${n} ${many(n, 'легендарный сундук', 'легендарных сундука', 'легендарных сундуков')}`, `A legendary is certain within ${n} legendary chests`)}</p></button>`;
+  }
+  /** All legendaries of the chests: a tap makes one of them the target. */
+  private hunting() {
+    const back = () => this.chests(), acts: Record<string, () => void> = { back }, kind: Record<Shelf, string> = { skin: this.t('цвет', 'colour'), hat: this.t('шапка', 'hat'), trail: this.t('след', 'trail'), emo: this.t('реакция', 'reaction') };
+    const tiles = HUNTED.map((w, i) => {
+      const key = keyOf(w.shelf, w.id), own = owns(w.shelf, w.id), on = save.hunt === key;
+      acts['q' + i] = () => { setHunt(key); sound.play('reveal', 2); haptic('success'); this.chests(); };
+      return `<button class="good r3 ${on ? 'on' : ''}" data-a="q${i}" style="--r:${RARITY[3].c}" ${own ? 'disabled' : ''}>${this.picture(w.shelf, w.id)}<span class="nm">${this.nameOf(key)}</span><span class="cost ${on ? 'how' : 'has'}">${own ? `${I.yes}${this.t('твоя', 'yours')}` : on ? this.t('твоя цель', 'your target') : kind[w.shelf]}</span></button>`;
+    }).join('');
+    this.show(this.header(this.t('Моя цель', 'My target')) + `<div class="scroll goods"><p class="note">${!this.wanted() ? this.t('Все легендарки из сундуков уже твои!', 'All legendaries from chests are yours!') : this.t('Следующая легендарка из сундука будет именно той, что ты выберешь', 'The next legendary from a chest will be exactly the one you choose')}</p>${tiles}</div>`, 'solid', acts, back);
+  }
+  /** Whether the chests still hide a legendary for this player. */
+  private wanted() { return HUNTED.some((w) => !owns(w.shelf, w.id)); }
+  /** Honest chances of every chest, folded until somebody wants to know. */
+  private odds() {
+    const row = (name: string, f: (k: number) => string, c = '') => `<tr ${c ? `style="color:${c}"` : ''}><th>${name}</th>${BOXES.map((_, k) => `<td>${f(k)}</td>`).join('')}</tr>`, rest = this.wanted(), all = BOXES.map((_, k) => chancesOf(k));
+    // With no legendary left its share goes to the epic things.
+    if (!rest) for (const a of all) a[2] += a[3];
+    return `<details class="odds"><summary>${this.t('Шансы в сундуках', 'Chances in chests')}</summary><table><tr><th></th>${BOXES.map((b) => `<td>${pic(b.art)}</td>`).join('')}</tr>
+      ${RARITY.slice(0, rest ? 4 : 3).map((q, r) => row(this.t(q.ru, q.en), (k) => this.pct(all[k][r]), q.c)).join('')}${row(this.t('Без вещи', 'No item'), (k) => this.pct(100 - BOXES[k].item * 100))}${row(this.t('Капли', 'Drops'), (k) => BOXES[k].drops.join('–'))}</table>
+      <p>${rest ? this.t(`Когда удача дойдёт до ${LUCK}, легендарка выпадет точно, и удача начнётся с нуля. `, `At ${LUCK} luck a legendary is certain, then luck starts from zero. `) : ''}${this.t(`После ${PITY} сундуков без вещи подряд следующий точно с вещью.`, `After ${PITY} chests in a row without an item the next one surely has it.`)}</p></details>`;
+  }
+  /** Drops of the day: the first ones count in full, a full jar gives a chest. */
+  private jar(more = false) {
+    const n = jarOf(), full = n >= JAR.size;
+    return `<div class="jar ${full ? 'full' : ''}"><div><b>${full ? this.t('Копилка полна!', 'The jar is full!') : `${this.t('Копилка дня', 'Jar of the day')} <em>${n}/${JAR.size}</em>`}</b>${full ? `<small>${this.t('Дальше каждая пятая капля', 'From now on every fifth drop')}</small>` : `<div class="prog"><i style="width:${(n / JAR.size) * 100}%"></i></div>${more ? `<small>${this.t('Подъём, трасса дня, мир и дуэли. Полная копилка дарит сундук', 'Climb, daily route, world and duels. A full jar gives a chest')}</small>` : ''}`}</div>${pic(BOXES[JAR.box].art)}${full ? I.yes : ''}</div>`;
+  }
   /** Opens a chest from the pocket; the loot is saved before the show starts. */
   private unpack(kind: number, home: () => void = () => this.chests()) {
-    const had = save.drops, loot = openBox(kind);
+    const had = save.drops, was = save.luck, aim = save.hunt, loot = openBox(kind);
     if (!loot) return;
     const it = loot.item, back = home, key = it && keyOf(it.shelf, it.id);
-    const text = it ? { tap: this.t('Стучи!', 'Knock!'), name: this.nameOf(key!), rarity: this.t(RARITY[it.rarity].ru, RARITY[it.rarity].en), pic: this.picture(it.shelf, it.id) } : { tap: this.t('Стучи!', 'Knock!'), name: '', rarity: '', pic: '' };
-    this.show(`<div class="vault v${kind}" data-a="tap">${chestHtml(kind, `<span class="chip">${GEM}<b data-from="${had}">${had}</b></span>`)}</div>`, 'dark', { tap: () => this.vault?.tap?.() }, back);
+    const cheer = it?.rarity !== 3 ? '' : key === aim ? this.t('Твоя цель!', 'Your target!') : loot.sure ? this.t('Удача сработала!', 'Luck paid off!') : '';
+    // Luck grows with every chest that has no legendary, as long as there is something to hunt for.
+    const luck = loot.luck > was ? `<b>${this.t(`Удача ${was} → ${loot.luck} из ${LUCK}`, `Luck ${was} → ${loot.luck} of ${LUCK}`)}</b><div class="prog"><i style="--from:${(was / LUCK) * 100}%;--to:${(loot.luck / LUCK) * 100}%"></i></div>` : '';
+    const text = it ? { cheer, tap: this.t('Стучи!', 'Knock!'), name: this.nameOf(key!), rarity: this.t(RARITY[it.rarity].ru, RARITY[it.rarity].en), pic: this.picture(it.shelf, it.id) } : { cheer, tap: this.t('Стучи!', 'Knock!'), name: '', rarity: '', pic: '' };
+    this.show(`<div class="vault v${kind}" data-a="tap">${chestHtml(kind, `<span class="chip">${GEM}<b data-from="${had}">${had}</b></span>`, luck)}</div>`, 'dark', { tap: () => this.vault?.tap?.() }, back);
     const root = this.screen.querySelector<HTMLElement>('.vault')!;
     this.vault = new ChestShow(root, this.party, kind, loot, text, () => {
       const next = [2, 1, 0].find((k) => save.box[k] > 0), n = boxes();
       if (it) this.actions.set('wear', () => { this.wear(it.shelf, it.id); this.shop(it.shelf, it.id); });
       this.actions.set('next', () => { if (next !== undefined) this.unpack(next, home); });
       this.actions.set('ok', back);
+      if (loot.refund) this.toast(this.t(`Такие вещи уже все твои, поэтому +${loot.refund}`, `You own all of these already, so +${loot.refund}`), GEM);
       root.querySelector('.acts')!.innerHTML = `${it ? `<button class="btn blue" data-a="wear">${it.shelf === 'emo' ? this.t('Взять с собой', 'Keep at hand') : this.t('Надеть', 'Wear')}</button>` : ''}${next !== undefined ? `<button class="btn ${it ? '' : 'blue'}" data-a="next">${this.t('Ещё сундук', 'Next chest')} (${n})</button>` : ''}<button class="btn teal" data-a="ok">${this.t('Готово', 'Done')}</button>`;
     });
   }
@@ -460,10 +536,11 @@ export class UI {
     });
   }
 
-  private ach() {
-    const back = () => this.menu(false);
-    this.show(this.header(this.t('Достижения', 'Achievements')) + `<div class="scroll">${ACHS.map((a) => `<div class="item ${save.ach.includes(a.id) ? '' : 'off'}">${STAR}<div>${this.t(a.ru, a.en)}<small>${this.t(a.dru, a.den)}</small></div><span class="cost">+${a.prize}</span></div>`).join('')}
+  private ach(back = () => this.menu(false), aim = '') {
+    const gift = (key: string) => { const [shelf, id] = key.split(':') as [Shelf, string]; return this.picture(shelf, id); };
+    this.show(this.header(this.t('Достижения', 'Achievements')) + `<div class="scroll">${ACHS.map((a) => `<div class="item ${save.ach.includes(a.id) ? '' : 'off'} ${a.key ? 'prized' : ''} ${aim && a.key === aim ? 'me' : ''}">${STAR}<div>${this.t(a.ru, a.en)}<small>${this.t(a.dru, a.den)}</small></div><span class="cost">${a.key ? gift(a.key) : ''}+${a.prize}</span></div>`).join('')}
       <div class="item"><div>${this.t('Прыжков', 'Launches')}<small>${this.t('Лопнул', 'Pops')}: ${save.stat.deaths} · ${this.t('капель собрано', 'drops collected')}: ${save.stat.gems}</small></div><span>${save.stat.launch}</span></div></div>`, 'solid', { back }, back);
+    this.centre(this.screen.querySelector('.scroll')!, '.me');
   }
 
   private settings(back: () => void) {
@@ -1079,9 +1156,12 @@ export class UI {
       if (box) box.innerHTML = `<b class="${win ? 'new' : 'bad'}">${win ? this.t('Раунд твой!', 'Round won!') : this.t('Раунд проигран', 'Round lost')}</b><small>${line}</small>`;
       return;
     }
-    const r = this.room!, spar = !!this.spar, prize = spar ? (win ? 10 : 3) : r.rnd ? (win ? 40 : 10) : win ? 30 : 8, was = save.cups;
+    const r = this.room!, spar = !!this.spar, was = save.cups;
+    const full = spar ? (win ? 10 : 3) : r.rnd ? (win ? 40 : 10) : win ? 30 : 8;
     if (m.cups) { save.cups = m.cups[u]; if (heightOf(save.cups) > heightOf(was)) this.pending.push(...rankGifts(Math.max(save.peak, save.cups))); }
-    save.drops += prize;
+    // Duels never end, and a friend may lose on purpose, so they pay through the jar of the day.
+    const { paid: prize, full: gift } = earn(full);
+    if (gift) this.pending.push(gift);
     if (win && !spar) save.stat.duel = (save.stat.duel ?? 0) + 1;
     persist();
     // The rival may leave before the panel is up, and the world with it: remember the looks now.
@@ -1116,6 +1196,7 @@ export class UI {
         ${fled ? `<p class="note">${m.quit === 'lost' ? this.t('У соперника пропала связь', 'Your rival lost the connection') : this.t('Соперник покинул бой', 'Your rival has left the fight')}</p>` : ''}
         ${m.cups ? this.meter(was, m.diff![u]) : ''}
         ${spar || (r.rnd && !m.cups) ? `<p class="note">${spar ? this.t('Тренировка, без кубков', 'Training, no cups') : this.t('Этот бой был без кубков', 'No cups for this one')}</p>` : ''}
+        ${prize < full ? `<p class="note">${this.t('Копилка полна, идёт каждая пятая капля', 'The jar is full, every fifth drop counts')}</p>` : ''}
         <div class="emotes">${set.map((i) => `<button data-a="e${i}" aria-label="${this.t(EMOS[i].ru, EMOS[i].en)}">${EMOS[i].e}</button>`).join('')}</div><p class="fresh">${this.t('новые через', 'new ones in')} ${hours(setLeft(Date.now()), this.lang === 'ru')}</p>
         ${this.room ? `<button class="btn blue big rematch" data-a="again"><span>${I.again}<em>${this.t('Реванш', 'Rematch')}</em></span></button>` : ''}
         ${maybe ? `<button class="btn pink" data-a="pal" id="pal"></button>` : win && !spar ? this.storyButton() : ''}
@@ -1313,11 +1394,12 @@ export class UI {
 
   private win(gems: number, launches: number, ms: number) {
     const i = this.g.level, par = parOf(i), mask = 1 | (gems >= 3 ? 2 : 0) | (launches <= par ? 4 : 0);
-    const { reward, record } = finishLevel(i, mask, launches, Math.round(ms)), last = i === LEVELS.length - 1;
+    const { reward, record, full } = finishLevel(i, mask, launches, Math.round(ms)), last = i === LEVELS.length - 1;
     reportVisit(progress());
     this.passing = sendPass(this.g.record());
+    if (full) this.pending.push(full);
     const st = (on: number, label: string, k: number) => `<div class="${on ? 'yes' : 'no'}"><img src="${art('star')}" alt="" style="animation-delay:${0.25 + k * 0.2}s">${label}</div>`;
-    const draw = () => this.show(`<div class="panel split"><h2>${last ? this.t('Ты держался до конца!', 'You stuck with it!') : this.t('Прилип!', 'Stuck it!')}</h2>
+    const draw = () => { this.show(`<div class="panel split"><h2>${last ? this.t('Ты держался до конца!', 'You stuck with it!') : this.t('Прилип!', 'Stuck it!')}</h2>
       <div class="stars">${st(1, this.t('финиш', 'finish'), 0)}${st(mask & 2, `${this.t('капли', 'drops')} ${gems}/3`, 1)}${st(mask & 4, `${this.t('прыжки', 'launches')} ${launches}/${par}`, 2)}</div>
       <div class="facts"><span class="chip">${GEM}+${reward}</span><span class="chip">&nbsp;${(ms / 1000).toFixed(1)} ${this.t('с', 's')}${record ? ` <b class="new">${this.t('рекорд', 'best')}</b>` : ''}</span></div>
       ${last ? '' : `<button class="btn blue big" data-a="next">${this.t('Дальше', 'Next')}${I.next}</button>`}
@@ -1326,19 +1408,19 @@ export class UI {
       passes: () => this.passes(i, draw),
       next: () => this.level(i + 1), again: () => this.level(i, false), levels: () => this.levels(),
       share: () => share(this.t(`Прошёл уровень «${LEVELS[i].ru}» в Stick With It, прыжков: ${launches}. Сможешь лучше?`, `I beat “${LEVELS[i].en}” in ${launches} launches in Stick With It. Can you do better?`)),
-    }, () => this.levels());
+    }, () => this.levels()); this.view = 'done'; };
     draw();
     [1, mask & 2, mask & 4].forEach((on, k) => { if (on) setTimeout(() => { sound.play('star', k); haptic('light'); }, 330 + k * 200); });
     this.achievements();
   }
 
   private bankClimb(m: number, gems: number) {
-    const best = this.counts && m > save.climb, reward = gems + Math.floor(m / 10);
+    const best = this.counts && m > save.climb, { paid, full } = earn(gems + Math.floor(m / 10));
     if (best) save.climb = m;
-    save.drops += reward;
+    if (full) this.pending.push(full);
     if (this.daily) save.daily = save.daily[0] === this.day ? [this.day, Math.max(save.daily[1], m)] : [this.day, m];
     persist();
-    return { best, reward };
+    return { best, reward: paid };
   }
   private climbEnd(m: number, gems: number) {
     const tape = this.g.record(), day = this.daily ? this.day : 0, dare = this.dared, counts = this.counts, up = dare ? m - dare.m : 0, won = up > 0, unit = this.t('м', 'm');
@@ -1346,8 +1428,9 @@ export class UI {
     const rival = dare ? `<b>${esc(dare.name)}</b>` : '', race = !dare ? '' : won ? `${rival}: ${dare.m} ${unit}, ${this.t('ты выше на', 'you are higher by')} <b>${up} ${unit}</b>` : up ? `${rival} ${this.t('впереди на', 'is ahead by')} <b>${-up} ${unit}</b>` : this.t('Ничья! Нужен ещё метр', 'A tie! One more metre');
     const send = this.sender(tape, won ? this.t(`Обогнал тебя: ${m} м! Твоя очередь.`, `I beat you: ${m} m! Your turn.`) : this.t(`🧗 Мой забег: ${m} м. Посмотри и обгони меня на той же башне!`, `🧗 My climb: ${m} m. Watch it and beat me on the same tower!`),
       () => (day ? this.t(`Трасса дня в Stick With It: ${m} м. Она у всех одинаковая. Обгонишь?`, `Daily route in Stick With It: ${m} m. Same route for everyone. Beat me?`) : this.t(`Поднялся на ${m} м в Stick With It. Обгонишь?`, `I climbed ${m} m in Stick With It. Beat me?`)));
-    const draw = () => this.show(`<div class="panel split ${dare ? 'dared' : ''}"><h2>${won ? `<span class="new">${this.t('Побил!', 'Beaten!')}</span>` : best ? `<span class="new">${this.t('Новый рекорд!', 'New best!')}</span>` : this.t('Чвак.', 'Splat.')}</h2><div class="huge">${m} ${this.t('м', 'm')}</div>
+    const draw = () => { this.show(`<div class="panel split run ${dare ? 'dared' : ''}"><h2>${won ? `<span class="new">${this.t('Побил!', 'Beaten!')}</span>` : best ? `<span class="new">${this.t('Новый рекорд!', 'New best!')}</span>` : this.t('Чвак.', 'Splat.')}</h2><div class="huge">${m} ${this.t('м', 'm')}</div>
       <div class="facts"><span class="chip">${GEM}+${reward}</span>${counts ? `<span class="chip">&nbsp;${this.t('рекорд', 'best')} ${save.climb} ${this.t('м', 'm')}</span>` : ''}<button class="chip go" id="rank" data-a="top" ${this.placed ? '' : 'hidden'}>${this.placed}</button></div>
+      ${this.jar()}
       ${race ? `<p class="aim">${race}</p>` : ''}${counts ? '' : `<p class="note">${this.t('Забег по вызову не идёт в рекорды', 'Challenge runs do not count for records')}</p>`}
       ${next ? `<p class="aim"><b>${esc(next.name)}</b> ${this.t('впереди на', 'is ahead by')} <b>${next.m - m} ${this.t('м', 'm')}</b></p>` : ''}
       <button class="btn blue big" data-a="again">${I.again}${this.t('Ещё раз', 'Again')}</button>
@@ -1356,7 +1439,7 @@ export class UI {
       top: () => this.board(this.daily ? 'day' : 'climb'), again: () => { if (dare) this.race(dare); else this.climb(this.daily); }, home: () => this.menu(),
       story: () => this.story({ top: this.daily ? this.t('Трасса дня', 'Daily route') : this.t('Новый рекорд', 'New best'), big: `${m} ${this.t('м', 'm')}`, ask: this.t('Обгонишь?', 'Beat me?'), caption: this.t('Обгонишь? 🧗', 'Beat me? 🧗') }),
       share: () => void send(),
-    }, () => this.menu());
+    }, () => this.menu()); this.view = 'done'; };
     this.placed = ''; draw();
     if (dare) this.settle(dare, m);
     if (best || won) { sound.play('win'); haptic('success'); }

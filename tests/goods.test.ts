@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { rng } from '../src/core/math.ts';
 import { Brain } from '../src/game/brain.ts';
 import { DuelSim } from '../src/game/duel.ts';
-import { BOXES, PITY, WARES, dealsOf, keyOf, roll } from '../src/game/goods.ts';
+import { BOXES, PITY, REFUND, WARES, dealsOf, keyOf, roll } from '../src/game/goods.ts';
 import { CLASSIC, EMOS, HALF_DAY, ROTATING, setLeft, setOf } from '../src/ui/emotes.ts';
 
 test('every thing is unique and every reaction has a price', () => {
@@ -29,9 +29,9 @@ test('chests keep their promises', () => {
 
 test('nothing drops twice, and a full wardrobe turns into drops', () => {
   const own: string[] = [], r = rng(3);
-  for (let i = 0; i < 400; i++) { const { item } = roll(2, own, 0, r); if (!item) break; const k = keyOf(item.shelf, item.id); assert.ok(!own.includes(k)); own.push(k); }
+  for (let i = 0; i < 600; i++) { const { item } = roll(2, own, 0, r); if (!item) { assert.ok(WARES.every((w) => w.rarity === 3 || own.includes(keyOf(w.shelf, w.id))), 'drops instead of a thing only when nothing but legendaries is left'); continue; } const k = keyOf(item.shelf, item.id); assert.ok(!own.includes(k)); own.push(k); }
   assert.equal(own.length, WARES.filter((w) => !w.from || w.from === 'box').length);
-  assert.ok(roll(2, own, 0, r).drops >= BOXES[2].drops[0] + BOXES[2].price * 0.6);
+  for (let i = 0; i < 50; i++) assert.ok(roll(2, own, 0, r).drops >= BOXES[2].drops[0] + REFUND[1]);
 });
 
 test('deals change daily, stay put within a day and never offer owned things', () => {
