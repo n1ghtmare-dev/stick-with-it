@@ -8,6 +8,7 @@ import type { Mood } from '../render/blob.ts';
 import { HATS, SKINS } from './goods.ts';
 import type { Skin } from './goods.ts';
 import { Brain } from './brain.ts';
+import { Eager, Sharpness } from './feel.ts';
 import { Effects } from '../render/fx.ts';
 import { GL, mixHex, rgba } from '../render/gl.ts';
 import type { Mesh } from '../render/gl.ts';
@@ -42,6 +43,8 @@ export interface Hooks {
   /** A mark of a friend or the own record has been left behind. */
   passed(m: Mark): void;
   toast(ru: string, en: string): void;
+  /** The player has launched in mid-air. */
+  air(): void;
   /** The opening flight has begun or ended. */
   scene(): void;
   crystal(count: number): void;
@@ -66,7 +69,6 @@ export class Game {
   paused = false;
   hooks!: Hooks;
   lang: 'ru' | 'en' = 'en';
-  runMs = 0;
   metres = 0;
   deaths = 0;
   /** Direction and distance to the nearest crystal (open world). */
@@ -94,7 +96,7 @@ export class Game {
   private acc = 0; private last = 0; private time = 0; private slow = 1;
   private cam = { x: 0, y: 0, vx: 0, vy: 0, z: 1, roll: 0, shake: 0 };
   private css = { w: 1, h: 1 };
-  private dpr = 1; private slowFrames = 0; private goodFrames = 0;
+  private sharp = new Sharpness(Math.min(window.devicePixelRatio || 1, 2.5));
   private aim: { id: number; x0: number; y0: number; x: number; y: number } | null = null;
   private av = { x: 0, y: 0, p: 0 };
   private pre = new Float32Array(44);
@@ -108,7 +110,9 @@ export class Game {
   private safe = { x: 0, y: 0 }; private savedAt = 0;
   /** Pops in a row since the last new place: after a few the open world offers an easier one. */
   private falls = 0;
-  private buffered = 0;
+  private eager = new Eager();
+  /** Step at which the level was finished: the time everybody sees, the same as in the replay. */
+  private wonAt = 0;
   private cannonKick = 0;
   private raw = 0;
   private menuT = 0;
@@ -119,7 +123,6 @@ export class Game {
 
   constructor(canvas: HTMLCanvasElement) {
     this.gl = new GL(canvas);
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2.5);
     this.resize();
     window.addEventListener('resize', () => this.resize());
     canvas.addEventListener('pointerdown', (e) => this.down(e));
@@ -133,7 +136,7 @@ export class Game {
 
   resize() {
     this.css.w = window.innerWidth; this.css.h = window.innerHeight;
-    this.gl.resize(Math.round(this.css.w * this.dpr), Math.round(this.css.h * this.dpr));
+    this.gl.resize(Math.round(this.css.w * this.sharp.scale), Math.round(this.css.h * this.sharp.scale));
   }
 
   /* ───────────── modes ───────────── */
@@ -147,7 +150,7 @@ export class Game {
     this.duel = null; this.brain = null; this.ink = 0; this.lead = null; this.pace = 1; this.popped = [false, false]; this.deadSeen = [0, 0]; this.glide.forEach((g) => { g.x = g.y = 0; });
     this.labels = []; this.hints = []; this.stream = null; this.start = null;
     this.fx.clear(); this.blob.reset(); this.blob.size = 1;
-    this.aim = null; this.after = 0; this.over = false; this.goo = 1e9; this.runMs = 0; this.metres = 0; this.deaths = 0; this.paused = false; this.acc = 0;
+    this.aim = null; this.after = 0; this.over = false; this.goo = 1e9; this.eager.drop(); this.metres = 0; this.deaths = 0; this.paused = false; this.acc = 0;
     this.compass.on = false;
     this.intro = null; this.fx.trailLife = 0.3;
   }
@@ -287,12 +290,11 @@ export class Game {
 
   restart() {
     if (this.intro || this.tape) return;
-    this.rec = []; this.tick = 0;
+    this.rec = []; this.tick = 0; this.eager.drop();
     if (this.mode === 'level' && this.start) {
       this.sim.load(this.start); this.sim.launches = 0; this.sim.gems = 0; this.sim.events.length = 0;
       for (const b of this.sim.bodies) { b.px = b.x; b.py = b.y; b.pa = b.a; }
       this.sim.ox = this.sim.x; this.sim.oy = this.sim.y;
-      this.runMs = 0;
     } else if (this.mode === 'free') this.comeBack();
     this.blob.reset(); this.blob.size = 1; this.aim = null; this.after = 0; this.over = false; this.acc = 0;
     this.fx.ring(this.sim.x, this.sim.y, 60, this.color()[0]);
@@ -357,7 +359,7 @@ export class Game {
     this.aim = null;
     if (this.paused || (p <= 0 && !this.sim.cannon)) return;
     if (this.sim.canLaunch()) this.fire(v.x, v.y, p);
-    else if (!this.sim.dead) this.buffered = 0.14;
+    else if (!this.sim.dead) this.eager.hold(v.x, v.y, p);
     v.p = p;
   }
   private fire(x: number, y: number, p: number) {
@@ -390,12 +392,12 @@ export class Game {
     return damp(this.slow, this.rate * (idle ? 3 : aiming && !s.at && !s.cannon ? 0.5 : 1), 14, dt);
   }
 
-  /** Lowers the resolution on slow devices instead of dropping frames. */
+  /** Lowers the resolution on slow devices instead of dropping frames, see feel.ts. */
   private adapt(raw: number) {
     if (raw > 0.2) return;
     this.fps = lerp(this.fps, 1 / Math.max(raw, 0.004), 0.05);
-    if (raw > 0.0215) { this.slowFrames++; this.goodFrames = 0; } else if (++this.goodFrames > 30) this.slowFrames = Math.max(0, this.slowFrames - 1);
-    if (this.slowFrames > 50 && this.dpr > 1) { this.dpr = Math.max(1, this.dpr - 0.35); this.slowFrames = 0; this.resize(); }
+    // Under a full-screen scene nothing is drawn, so the frame time says nothing about drawing.
+    if (!this.covered && this.sharp.frame(raw)) this.resize();
   }
 
   private update(dt: number) {
@@ -410,7 +412,6 @@ export class Game {
     if (this.tape && !this.over && this.tick > this.tape.end + 360) { this.over = true; this.hooks.tapeEnd(); }
     const g = dt * this.slow;
     if (this.mode === 'menu') this.menuPlay(dt);
-    if (!s.dead && !s.won && (s.launches > 0 || this.mode !== 'level')) this.runMs += dt * 1000;
     if (this.duel) {
       // Display frames drive the clock for even motion; `pace` nudges it towards the rival's.
       this.clock += Math.min(this.raw, 20) * this.pace;
@@ -426,7 +427,8 @@ export class Game {
         if (s.events.length) this.flushEvents();
       }
     }
-    if (this.buffered > 0) { this.buffered -= dt; if (s.at && !s.dead) { this.buffered = 0; this.fire(v.x, v.y, 1); } }
+    const kept = this.eager.take(dt, !!s.at && !s.dead);
+    if (kept) this.fire(kept.x, kept.y, kept.p);
     this.cannonKick = damp(this.cannonKick, 0, 9, dt);
 
     // In a duel the pop waits until both phones agree on it; the blob freezes for that blink.
@@ -438,7 +440,7 @@ export class Game {
       const q = clamp(this.after / 0.6, 0, 1), a = this.after * 13, d = 46 * (1 - q);
       this.blob.size = 1 - q * q;
       this.blob.update(dt, s.goal.x + Math.cos(a) * d, s.goal.y + Math.sin(a) * d, 300, 0, null, null, look, mood);
-      if (this.after > 1 && !this.over) { this.over = true; if (this.tape) this.hooks.tapeEnd(); else this.hooks.win(s.gems, s.launches, this.runMs); }
+      if (this.after > 1 && !this.over) { this.over = true; if (this.tape) this.hooks.tapeEnd(); else this.hooks.win(s.gems, s.launches, this.wonAt * STEP * 1000); }
     } else if (dead) {
       this.after += dt; this.blob.size = 0;
       if (this.after > (this.mode === 'climb' ? 0.9 : 0.55) && !this.over) {
@@ -520,7 +522,7 @@ export class Game {
     this.sim.load(this.start!); this.sim.launches = 0; this.sim.gems = 0; this.sim.events.length = 0;
     for (const b of this.sim.bodies) { b.px = b.x; b.py = b.y; b.pa = b.a; }
     this.sim.ox = this.sim.x; this.sim.oy = this.sim.y;
-    this.sim.settle(); this.runMs = 0; this.acc = 0; this.blob.size = 1; this.cam.vx = this.cam.vy = 0;
+    this.sim.settle(); this.acc = 0; this.blob.size = 1; this.cam.vx = this.cam.vy = 0;
     this.hooks.scene();
   }
   private lit = new Set<number>();
@@ -684,7 +686,7 @@ export class Game {
         break;
       }
       case 'launch': this.blob.kick(e.nx, e.ny, -220); fx.splash(e.x - e.nx * 16, e.y - e.ny * 16, -e.nx, -e.ny, 200 + e.v * 0.32, 12, a, 0.9); play('launch', e.v / 1180); if (!quiet) haptic('soft'); break;
-      case 'air': this.blob.kick(e.nx, e.ny, -260); fx.ring(e.x, e.y, 90, 0x7df6ff, 0.35); fx.splash(e.x, e.y, -e.nx, -e.ny, 520, 14, a, 0.8); play('air'); haptic('medium'); break;
+      case 'air': this.blob.kick(e.nx, e.ny, -260); fx.ring(e.x, e.y, 90, 0x7df6ff, 0.35); fx.splash(e.x, e.y, -e.nx, -e.ny, 520, 14, a, 0.8); play('air'); haptic('medium'); if (!quiet && !this.tape) this.hooks.air(); break;
       case 'bounce': this.blob.kick(e.nx, e.ny, 420); fx.ring(e.x, e.y, 90, 0xff8ac6, 0.4); fx.splash(e.x, e.y, e.nx, e.ny, 420, 10, a); if (e.body) e.body.tm = 0.5; play('bounce'); haptic('rigid'); break;
       case 'gem': fx.burst(e.x, e.y, 14, 0xffc933); fx.ring(e.x, e.y, 60, 0xffe07a, 0.35); if (!this.tape) save.stat.gems++; if (this.mode === 'free') save.drops++; play('gem'); haptic('light'); this.hooks.hud(); break;
       case 'power': {
@@ -706,7 +708,7 @@ export class Game {
         this.cam.shake = 16; this.after = 0; this.over = false; this.aim = null;
         if (!quiet && !this.tape) { save.stat.deaths++; this.deaths++; haptic('error'); }
         play('die'); break;
-      case 'win': this.after = 0; this.over = false; fx.ring(e.x, e.y, 220, 0xffe9a0, 0.8); fx.burst(e.x, e.y, 60, 0xffd257, 900); for (const h of [0xff5d7a, 0x5ce1ff, 0x9bf06b, 0xffd23c]) for (let i = 0; i < 12; i++) fx.add(1, e.x, e.y, (Math.random() - 0.5) * 1100, -Math.random() * 1000, 1.4, 10 + Math.random() * 8, h, 1100, 1.2); play('win'); haptic('success'); break;
+      case 'win': this.after = 0; this.over = false; this.wonAt = this.tick; fx.ring(e.x, e.y, 220, 0xffe9a0, 0.8); fx.burst(e.x, e.y, 60, 0xffd257, 900); for (const h of [0xff5d7a, 0x5ce1ff, 0x9bf06b, 0xffd23c]) for (let i = 0; i < 12; i++) fx.add(1, e.x, e.y, (Math.random() - 0.5) * 1100, -Math.random() * 1000, 1.4, 10 + Math.random() * 8, h, 1100, 1.2); play('win'); haptic('success'); break;
       case 'portal': fx.burst(e.x, e.y, 18, 0xb77bff, 500); fx.burst(e.nx, e.ny, 24, 0xffa04a, 600); fx.ring(e.nx, e.ny, 120, 0xffc08a); play('portal'); haptic('medium'); break;
       case 'cannon': this.cannonKick = -0.5; play('cannon'); haptic('light'); break;
       case 'fire': this.cannonKick = 1; this.cam.shake = 13; for (let i = 0; i < 12; i++) fx.smoke(e.x, e.y, e.nx * 260, e.ny * 260, 0xe9dff0, 30); fx.burst(e.x, e.y, 14, 0xffb04a, 600); play('fire'); haptic('heavy'); break;
@@ -765,7 +767,7 @@ export class Game {
 
   private draw(dt: number) {
     const gl = this.gl, s = this.sim, c = this.cam, k = this.paused ? 1 : clamp(this.acc / STEP, 0, 1), t = this.time;
-    const zoom = this.baseScale() * this.dpr * c.z, sx = Math.sin(t * 71) * c.shake, sy = Math.cos(t * 83) * c.shake;
+    const zoom = this.baseScale() * this.sharp.scale * c.z, sx = Math.sin(t * 71) * c.shake, sy = Math.cos(t * 83) * c.shake;
     const cx = c.x + sx, cy = c.y + sy, pal = PALETTES[this.biome];
     const vr = Math.hypot(gl.w, gl.h) / 2 / zoom, seen = (x: number, y: number, r: number) => Math.hypot(x - cx, y - cy) < vr + r;
     gl.begin();
@@ -975,7 +977,7 @@ export class Game {
 
   /** Screen-space extras: pointer to the goal and the finger guide. */
   private overlay(s: Sim, cx: number, cy: number, zoom: number) {
-    const gl = this.gl, u = this.dpr;
+    const gl = this.gl, u = this.sharp.scale;
     gl.setView(gl.w / 2, gl.h / 2, 1, 0);
     let tx = 0, ty = 0, hex = 0xffd257, on = false;
     if (this.mode === 'level' && s.goal && !s.won) { tx = s.goal.x; ty = s.goal.y; on = true; }

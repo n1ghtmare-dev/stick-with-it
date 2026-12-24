@@ -25,13 +25,15 @@ export interface Save {
   deal: [day: number, own: string[]];
   /** Cups of random duels as the server last told, and the highest step already celebrated. */
   cups: number; peak: number;
+  /** Has launched in mid-air at least once: the lesson is over. */
+  air: boolean;
 }
 const KEY = 'stick-with-it';
 const fresh = (): Save => ({
   v: 1, ts: 0, lv: [], drops: 0, own: ['drop', ''], skin: 'drop', hat: '',
   set: { snd: true, mus: true, vib: true, inv: false, lang: '' }, climb: 0, daily: [0, 0],
   free: { x: 0, y: 0, cr: [] }, ach: [], gift: [0, 0], stat: { launch: 0, deaths: 0, gems: 0 },
-  trail: '', emo: '', box: [0, 0, 0], dry: 0, got: [], deal: [0, []], cups: 0, peak: 0,
+  trail: '', emo: '', box: [0, 0, 0], dry: 0, got: [], deal: [0, []], cups: 0, peak: 0, air: false,
 });
 
 function parse(s: string | null): Save | null {
@@ -49,7 +51,7 @@ export function merge(a: Save, b: Save): Save {
   }
   const uni = (x: string[], y: string[]) => [...new Set([...x, ...y])];
   return {
-    ...n, lv, own: uni(n.own, o.own), ach: uni(n.ach, o.ach), got: uni(n.got, o.got), peak: Math.max(n.peak, o.peak), climb: Math.max(n.climb, o.climb),
+    ...n, lv, own: uni(n.own, o.own), ach: uni(n.ach, o.ach), got: uni(n.got, o.got), peak: Math.max(n.peak, o.peak), air: n.air || o.air, climb: Math.max(n.climb, o.climb),
     daily: n.daily[0] === o.daily[0] ? [n.daily[0], Math.max(n.daily[1], o.daily[1])] : n.daily[0] > o.daily[0] ? n.daily : o.daily,
     gift: n.gift[0] >= o.gift[0] ? n.gift : o.gift, free: { ...n.free, cr: uni(n.free.cr, o.free.cr) },
     stat: { launch: Math.max(n.stat.launch, o.stat.launch), deaths: Math.max(n.stat.deaths, o.stat.deaths), gems: Math.max(n.stat.gems, o.stat.gems), duel: Math.max(n.stat.duel ?? 0, o.stat.duel ?? 0) },
@@ -87,6 +89,10 @@ export const bits = (m: number) => (m & 1) + ((m >> 1) & 1) + ((m >> 2) & 1);
 export const starsOf = (i: number) => bits(save.lv[i]?.[0] ?? 0);
 export const totalStars = () => LEVELS.reduce((s, _, i) => s + starsOf(i), 0);
 export const unlocked = (i: number) => i === 0 || !!save.lv[i - 1];
+/** The level of the fireflies teaches the mid-air launch by itself. */
+const AIR_LEVEL = 10;
+/** Time to tell about the mid-air launch? After the first launch of a run and for a few more, until the player has done it once. */
+export const airLesson = (s: Save, launches: number) => !s.air && !s.lv[AIR_LEVEL]?.[0] && launches > 0 && launches <= 6;
 /** The solver plays frame-perfect, humans get a little slack. */
 export const parOf = (i: number) => PARS[i] + 1 + Math.floor(PARS[i] / 3);
 
