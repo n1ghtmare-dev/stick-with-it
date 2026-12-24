@@ -12,7 +12,7 @@ export interface Save {
   /** Per level: [star bits (1 finish, 2 all gems, 4 par), best launches, best time ms]. */
   lv: [number, number, number][];
   drops: number; own: string[]; skin: string; hat: string;
-  set: { snd: boolean; mus: boolean; vib: boolean; inv: boolean; lang: '' | 'ru' | 'en' };
+  set: { snd: boolean; mus: boolean; vib: boolean; inv: boolean; /** A friend's blob climbs along in a challenge. */ ghost: boolean; lang: '' | 'ru' | 'en' };
   climb: number; daily: [day: number, best: number];
   free: { x: number; y: number; cr: string[] };
   ach: string[]; gift: [day: number, streak: number];
@@ -29,14 +29,15 @@ export interface Save {
 const KEY = 'stick-with-it';
 const fresh = (): Save => ({
   v: 1, ts: 0, lv: [], drops: 0, own: ['drop', ''], skin: 'drop', hat: '',
-  set: { snd: true, mus: true, vib: true, inv: false, lang: '' }, climb: 0, daily: [0, 0],
+  set: { snd: true, mus: true, vib: true, inv: false, ghost: true, lang: '' }, climb: 0, daily: [0, 0],
   free: { x: 0, y: 0, cr: [] }, ach: [], gift: [0, 0], stat: { launch: 0, deaths: 0, gems: 0 },
   trail: '', emo: '', box: [0, 0, 0], dry: 0, got: [], deal: [0, []], cups: 0, peak: 0,
 });
 
-function parse(s: string | null): Save | null {
+/** Fills in whatever an older version of the game has not saved yet, settings included. */
+export function parse(s: string | null): Save | null {
   if (!s) return null;
-  try { const d = JSON.parse(s); return d?.v === 1 ? { ...fresh(), ...d } : null; } catch { return null; }
+  try { const d = JSON.parse(s); const f = fresh(); return d?.v === 1 ? { ...f, ...d, set: { ...f.set, ...d.set } } : null; } catch { return null; }
 }
 /** Progress only ever grows: unlocks are united, spendable drops come from the newer save. */
 export function merge(a: Save, b: Save): Save {

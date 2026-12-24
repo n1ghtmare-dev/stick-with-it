@@ -11,7 +11,7 @@ interface Reply<T> { ok: boolean; result: T; error_code?: number; description?: 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-export interface Stats { users: number; fresh: number; active: number; duels: number; sources: [string, number][] }
+export interface Stats { users: number; fresh: number; active: number; duels: number; /** Missing on older servers. */ dares?: { made: number; open: number; play: number; beat: number }; sources: [string, number][] }
 /** What the bot needs from the outside world. */
 export interface Backend {
   /** `start` is the invitation the player came with, if any. */
@@ -79,7 +79,8 @@ export class Bot {
     if (!m.from || m.chat.type !== 'private' || !m.text) return;
     const id = String(m.from.id), [cmd, arg = ''] = m.text.split(/\s+/), isStart = cmd === '/start';
     const invite = isStart && /^d_[A-Z0-9]{6}$/.test(arg) ? arg.slice(2) : '';
-    const link = isStart && /^[dr]_[A-Z0-9]{6}$/.test(arg) ? arg : '';
+    const dare = isStart && /^c_[A-Z0-9]{8}$/.test(arg) ? arg.slice(2) : '';
+    const link = dare || (isStart && /^[dr]_[A-Z0-9]{6}$/.test(arg)) ? arg : '';
     const src = link ? 'friend' : isStart && /^[a-z0-9-]{1,24}$/.test(arg) ? arg : '';
     const name = cleanName(m.from.first_name), lang = m.from.language_code ?? 'en', ru = isRu(lang), admin = this.api.admin();
     // Someone who came to erase the record must not get a new one for asking.
@@ -100,6 +101,11 @@ export class Bot {
         ? '⚔️ <b>Тебя вызвали на дуэль!</b>\n\nОдна башня, двое липких и жижа снизу. Кто продержится дольше, тот и победил.'
         : '⚔️ <b>You have been challenged!</b>\n\nOne tower, two sticky blobs, rising goo. The last one standing wins.',
         [[{ text: ru ? '⚔️ Принять вызов' : '⚔️ Accept', web_app: { url: `${GAME}?room=${invite}` } }]]);
+    } else if (dare) {
+      await this.send(id, ru
+        ? '🧗 <b>Тебе бросили вызов!</b>\n\nПосмотри чужой забег и поднимись выше на той же башне.'
+        : '🧗 <b>You have been challenged!</b>\n\nWatch the run and climb higher in the same tower.',
+        [[{ text: ru ? 'Смотреть' : 'Watch', web_app: { url: `${GAME}?dare=${dare}` } }]]);
     } else if (cmd === '/duel') {
       await this.send(id, ru
         ? '⚔️ <b>Дуэль</b>\n\nОтправь ссылку другу. Бой начнётся, как только он зайдёт.'
@@ -189,6 +195,7 @@ export class Bot {
     if (!s) return 'Игровой сервер сейчас не отвечает.';
     return [
       `<b>Игроков: ${s.users}</b>`, `Новых за сутки: ${s.fresh}`, `Активных за сутки: ${s.active}`, `Дуэлей сыграно: ${s.duels}`,
+      ...(s.dares ? [`Вызовы: отправлено ${s.dares.made}, открыто ${s.dares.open}, сыграно ${s.dares.play}, побито ${s.dares.beat}`] : []),
       '', '<b>Откуда пришли</b>', ...s.sources.map(([k, n]) => `${esc(k || 'без метки')}: ${n}`),
     ].join('\n');
   }

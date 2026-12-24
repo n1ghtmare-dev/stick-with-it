@@ -26,11 +26,12 @@ export interface User { name: string; lang: 'ru' | 'en'; src: string; at: number
 export interface Progress { lv: number; stars: number; drops: number; jumps: number; pops: number }
 /** The owner thinks in Moscow days. */
 const ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-export const newCode = () => Array.from({ length: 6 }, () => ABC[randomInt(ABC.length)]).join('');
+export const newCode = (length = 6) => Array.from({ length }, () => ABC[randomInt(ABC.length)]).join('');
 /** Lets a player point at another one without learning the Telegram id. */
 const alias = (from: string, to: string) => createHash('sha256').update(`${from}>${to}`).digest('hex').slice(0, 12);
 export const dayOf = (ms: number) => Math.floor((ms + 3 * 3600_000) / 86400_000);
-interface Data { users: Record<string, User>; duels: number; /** Secret behind the profile keys. */ salt: string; /** Telegram id of the owner. */ admin?: string; /** New players the owner has not been told about yet. */ news: string[]; /** Duels and seconds played per day. */ log: Record<string, { d: number; t: number }>; /** Daily route results by day number. */ days: Record<string, Record<string, Score>> }
+export type DareStep = 'made' | 'open' | 'play' | 'beat';
+interface Data { users: Record<string, User>; duels: number; /** Secret behind the profile keys. */ salt: string; /** Telegram id of the owner. */ admin?: string; /** New players the owner has not been told about yet. */ news: string[]; /** Duels and seconds played per day. */ log: Record<string, { d: number; t: number }>; /** Daily route results by day number. */ days: Record<string, Record<string, Score>>; /** Challenges: put behind a link, opened, played, beaten. */ dares: Record<DareStep, number> }
 
 export class Store {
   private file: string;
@@ -40,7 +41,7 @@ export class Store {
   private keys = new Map<string, string>(); private owners = new Map<string, string>();
   /** An invited newcomer has started to play. */
   onRef: (inviter: string, newcomer: string) => void = () => {};
-  data: Data = { users: {}, duels: 0, days: {}, log: {}, news: [], salt: '' };
+  data: Data = { users: {}, duels: 0, days: {}, log: {}, news: [], salt: '', dares: { made: 0, open: 0, play: 0, beat: 0 } };
 
   constructor(file: string) {
     this.file = file;
@@ -218,6 +219,8 @@ export class Store {
     this.dirty = true;
     return { won, lost };
   }
+  /** Counts what happens to challenges, without names. */
+  dare(e: DareStep) { this.data.dares[e]++; this.dirty = true; }
   setBell(id: string, on: boolean) { const u = this.data.users[id]; if (u) { u.bell = on; this.dirty = true; } }
   /** Players who asked to be called for a fight and have not been bothered lately. */
   ringers(now: number, skip: (id: string) => boolean, limit = 8): string[] {
@@ -229,7 +232,7 @@ export class Store {
   stats() {
     const all = Object.values(this.data.users), day = Date.now() - 86400000, by = new Map<string, number>();
     for (const u of all) by.set(u.src, (by.get(u.src) ?? 0) + 1);
-    return { users: all.length, fresh: all.filter((u) => u.at > day).length, active: all.filter((u) => u.seen > day).length, duels: this.data.duels, sources: [...by].sort((a, b) => b[1] - a[1]).slice(0, 30) };
+    return { users: all.length, fresh: all.filter((u) => u.at > day).length, active: all.filter((u) => u.seen > day).length, duels: this.data.duels, dares: this.data.dares, sources: [...by].sort((a, b) => b[1] - a[1]).slice(0, 30) };
   }
   told(ids: string[]) { const s = new Set(ids); this.data.news = this.data.news.filter((id) => !s.has(id)); this.dirty = true; }
   setAdmin(id: string) { this.data.admin = id; this.dirty = true; }

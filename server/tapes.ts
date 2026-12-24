@@ -40,10 +40,11 @@ export class Tapes {
   /** Daily routes are kept as long as their boards. */
   prune(day: number) { for (const n of [...this.have]) { const m = /-d(\d+)$/.exec(n); if (m && +m[1] < day - 7) this.remove(n); } }
 
+  get full() { return this.waiting >= 20; }
   /** Plays the tape back; null when it is broken or the server is too busy. */
   check(tape: string): Promise<Outcome | null> {
     const q = unpack(tape);
-    if (!q || this.waiting >= 20 || (q.kind === 'c' && q.n && q.seed !== dailySeed(q.n))) return Promise.resolve(null);
+    if (!q || this.full || (q.kind === 'c' && q.n && q.seed !== dailySeed(q.n))) return Promise.resolve(null);
     this.waiting++;
     const job = this.line.then(() => judge(q, pause)).catch(() => null).finally(() => { this.waiting--; });
     this.line = job;

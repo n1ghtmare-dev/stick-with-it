@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import type { BoardKind, ClientMsg, ServerMsg } from '../src/net/protocol.ts';
 import { cleanName, sourceOf, verifyInit } from './auth.ts';
 import { Board } from './board.ts';
+import { Dares } from './dares.ts';
 import { News } from './news.ts';
 import { Rooms } from './rooms.ts';
 import { Stories } from './stories.ts';
@@ -44,9 +45,9 @@ function isAgent(q: IncomingMessage) {
   return !!agentKey && a.length === b.length && timingSafeEqual(a, b);
 }
 
-const stories = new Stories(), tapes = new Tapes(join(dir, 'tapes')), board = new Board(store, tapes);
+const stories = new Stories(), tapes = new Tapes(join(dir, 'tapes')), board = new Board(store, tapes), dares = new Dares(join(dir, 'dares'), store, tapes);
 const rooms = new Rooms({
-  store, token: env.BOT_TOKEN ?? '', challenge,
+  store, token: env.BOT_TOKEN ?? '', challenge, author: (code) => dares.author(code),
   note: (kind, to, name) => { const u = store.data.users[to]; if (u) void ask({ note: kind, to, from: name, ru: u.lang === 'ru' }, 60_000); },
 });
 
@@ -109,7 +110,7 @@ async function handle(q: IncomingMessage, r: ServerResponse) {
     const m = await body(q) as { op: string; id: string; name: string; lang: string; src: string; start?: string; n: number; ok: boolean };
     if (m.op === 'admin' && /^\d{1,16}$/.test(String(m.id))) store.setAdmin(String(m.id));
     if (m.op === 'touch') store.touch(String(m.id), String(m.name), String(m.lang), String(m.src), rooms.inviter(String(m.start ?? '')));
-    if (m.op === 'forget') { rooms.kick(String(m.id)); tapes.forget(store.keyOf(String(m.id))); store.forget(String(m.id)); }
+    if (m.op === 'forget') { rooms.kick(String(m.id)); tapes.forget(store.keyOf(String(m.id))); dares.forget(store.keyOf(String(m.id))); store.forget(String(m.id)); }
     if (m.op === 'ack') pending.get(m.n)?.(!!m.ok);
     return json(r, 200, m.op === 'stats' ? store.stats() : {});
   }
@@ -127,7 +128,7 @@ async function handle(q: IncomingMessage, r: ServerResponse) {
     const p = player(q);
     if (!p) return json(r, 403);
     const id = String(p.id);
-    rooms.kick(id); stories.forget(id); tapes.forget(store.keyOf(id)); store.forget(id);
+    rooms.kick(id); stories.forget(id); tapes.forget(store.keyOf(id)); dares.forget(store.keyOf(id)); store.forget(id);
     return json(r, 200);
   }
   if (path === '/admin' && !post) {
@@ -156,6 +157,28 @@ async function handle(q: IncomingMessage, r: ServerResponse) {
     store.touch(id, cleanName(p.first_name), p.language_code ?? 'en', sourceOf(p.start), rooms.inviter(p.start));
     const n = await board.pass(id, String(m?.t ?? ''));
     return n === null ? json(r, 400) : json(r, 200, board.passes(n, id));
+  }
+  // A switch for trouble: without an answer the game shares a plain link.
+  if ((path === '/dare' || path === '/dare/mark') && env.DARES === 'off') return json(r, 503);
+  if (path === '/dare' && !post) {
+    const v = await dares.view(u.searchParams.get('c') ?? '', String(player(q)?.id ?? ''));
+    return typeof v === 'number' ? json(r, v) : json(r, 200, v);
+  }
+  if (path === '/dare') {
+    const p = player(q);
+    if (!p) return json(r, 403);
+    const id = String(p.id), m = await body(q, 24_000) as { t?: unknown };
+    store.touch(id, cleanName(p.first_name), p.language_code ?? 'en', sourceOf(p.start), rooms.inviter(p.start));
+    const c = await dares.create(id, String(m?.t ?? ''));
+    return typeof c === 'number' ? json(r, c) : json(r, 200, { c });
+  }
+  if (path === '/dare/mark' && post) {
+    const p = player(q);
+    if (!p) return json(r, 403);
+    const m = await body(q) as { c?: unknown; e?: unknown };
+    if (m?.e !== 'play' && m?.e !== 'beat') return json(r, 400);
+    dares.mark(String(m.c), String(p.id), m.e);
+    return json(r, 200);
   }
   if ((path === '/run' || path === '/score') && post) {
     const p = player(q);
