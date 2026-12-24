@@ -1,6 +1,6 @@
 /** A friend's climb next to the player's own: the same tower once more, driven by a tape. Free of browser code, so tests can run it. */
-import { Climb } from './climb.ts';
-import { shoot } from './tape.ts';
+import type { Climb } from './climb.ts';
+import { climbOf, shoot } from './tape.ts';
 import type { Tape } from './tape.ts';
 
 /** Steps left before the friend's first launch: a second and a half to look around together. */
@@ -14,7 +14,7 @@ export class Ghost {
   done = false;
   private tape: Tape; private next = 0;
 
-  constructor(q: Tape) { this.tape = q; this.climb = new Climb(q.n, q.seed); }
+  constructor(q: Tape) { this.tape = q; this.climb = climbOf(q); }
 
   /** One step, exactly as `judge` does it. */
   step() {

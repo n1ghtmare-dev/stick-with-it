@@ -77,7 +77,7 @@ test('only runs that the server has played back count', async () => {
       if (shoot(s, q)) shots.push(q);
       wait = s.at || s.cannon ? 30 + r() * 90 : 20 + r() * 30;
     }
-    return { m: c.metres, tape: pack({ kind: 'c', n: day, seed, end: c.tick, shots }) };
+    return { m: c.metres, tape: pack({ kind: 'c', n: day, seed, end: c.tick, shots, fair: c.fair }) };
   };
   const { m, tape } = Array.from({ length: 12 }, (_, i) => play(i + 1)).sort((a, b) => b.m - a.m)[0];
   const send = async (user: string, metres: number, t: string) => { assert.ok(board.submit(user, board.open(user, day, T), metres, T + 600_000, t)); await board.done; };

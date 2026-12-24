@@ -14,7 +14,7 @@ export const TAPE = 1;
 
 /** One launch: the step it happens at, the angle in 1/65536 of a turn, the power in 1/255. */
 export interface Shot { t: number; a: number; p: number }
-export interface Tape { kind: 'c' | 'l'; /** Day of the daily route (0 for a free climb), or the number of the level. */ n: number; seed: number; /** Steps from start to end. */ end: number; shots: Shot[] }
+export interface Tape { kind: 'c' | 'l'; /** Day of the daily route (0 for a free climb), or the number of the level. */ n: number; seed: number; /** Steps from start to end. */ end: number; shots: Shot[]; /** A climb where idle powers are swapped, see Climb. Written as kind `f`, so the older `c` tapes stay good. */ fair?: boolean }
 
 /** What the finger says, on the grid of the tape. The player flies exactly what is recorded. */
 export const toShot = (x: number, y: number, p: number, t: number): Shot => ({ t, a: Math.round((Math.atan2(y, x) / TAU) * 65536) & 65535, p: Math.round(clamp(p, 0, 1) * 255) });
@@ -39,15 +39,15 @@ export function pack(q: Tape): string {
     const v = (b[i] << 16) | ((b[i + 1] ?? 0) << 8) | (b[i + 2] ?? 0), n = Math.min(3, b.length - i);
     for (let k = 0; k <= n; k++) out += ABC[(v >> (18 - k * 6)) & 63];
   }
-  return [TAPE, q.kind, q.n.toString(36), q.seed.toString(36), q.end.toString(36), out].join('.');
+  return [TAPE, q.fair ? 'f' : q.kind, q.n.toString(36), q.seed.toString(36), q.end.toString(36), out].join('.');
 }
 
 /** Returns null for anything that is not a tape of this version. */
 export function unpack(s: unknown): Tape | null {
   if (typeof s !== 'string' || s.length > MAX_TAPE) return null;
-  const m = /^(\d+)\.([cl])\.([0-9a-z]{1,6})\.([0-9a-z]{1,7})\.([0-9a-z]{1,5})\.([\w-]*)$/.exec(s);
+  const m = /^(\d+)\.([clf])\.([0-9a-z]{1,6})\.([0-9a-z]{1,7})\.([0-9a-z]{1,5})\.([\w-]*)$/.exec(s);
   if (!m || +m[1] !== TAPE) return null;
-  const q: Tape = { kind: m[2] as 'c' | 'l', n: parseInt(m[3], 36), seed: parseInt(m[4], 36), end: parseInt(m[5], 36), shots: [] }, b: number[] = [];
+  const q: Tape = { ...(m[2] === 'f' ? { fair: true } : {}), kind: m[2] === 'l' ? 'l' : 'c', n: parseInt(m[3], 36), seed: parseInt(m[4], 36), end: parseInt(m[5], 36), shots: [] }, b: number[] = [];
   if (q.end > MAX_END || (q.kind === 'l' && q.n >= LEVELS.length)) return null;
   for (let i = 0; i < m[6].length; i += 4) {
     let v = 0; const n = Math.min(4, m[6].length - i);
@@ -65,6 +65,9 @@ export function unpack(s: unknown): Tape | null {
   return q;
 }
 
+/** The tower of a tape under the rules it was climbed by. */
+export const climbOf = (q: Tape) => new Climb(q.n, q.seed, undefined, undefined, !!q.fair);
+
 /** A level at the moment the player takes over. */
 export function openLevel(i: number) {
   const b = buildLevel(i), s = b.sim;
@@ -76,7 +79,7 @@ export function openLevel(i: number) {
 export interface Outcome { won: boolean; metres: number; launches: number; gems: number; ticks: number }
 /** Plays a tape without a screen. `breathe` lets the caller do other work during a long one. */
 export async function judge(q: Tape, breathe: () => Promise<void> = async () => {}): Promise<Outcome> {
-  const c = q.kind === 'c' ? new Climb(q.n, q.seed) : null, s = c?.sim ?? openLevel(q.n).sim;
+  const c = q.kind === 'c' ? climbOf(q) : null, s = c?.sim ?? openLevel(q.n).sim;
   let t = 0, i = 0;
   for (; t <= q.end + 2 && !s.dead && !s.won; t++) {
     while (q.shots[i]?.t === t) shoot(s, q.shots[i++]);

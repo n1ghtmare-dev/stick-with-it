@@ -18,14 +18,16 @@ export class Climb {
   readonly day: number; readonly seed: number;
   /** Twist of the daily route, -1 for a free climb. */
   readonly twist: number;
+  /** Every choice of two powers is a real one. Runs recorded before that rule are played back without it. */
+  readonly fair: boolean;
   metres = 0; zone = 0; tick = 0;
   private until: Partial<Record<PowerId, number>> = {};
   private rocket: boolean;
 
   /** `day` is 0 for a free climb. */
-  constructor(day: number, seed: number, onMake: (b: Builder) => void = () => {}, onDrop: (b: Builder) => void = () => {}) {
+  constructor(day: number, seed: number, onMake: (b: Builder) => void = () => {}, onDrop: (b: Builder) => void = () => {}, fair = true) {
     const s = this.sim;
-    this.day = day; this.seed = seed; this.twist = day ? day % TWISTS.length : -1;
+    this.day = day; this.seed = seed; this.fair = fair; this.twist = day ? day % TWISTS.length : -1;
     s.air = 1;
     if (this.twist === 0) s.gravity = 1080;
     if (this.twist === 3) s.shield = 1;
@@ -55,6 +57,7 @@ export class Climb {
     this.metres = Math.max(this.metres, Math.floor((-20 - s.y) / METRE));
     const c = Math.max(0, Math.floor(-s.y / CLIMB_CHUNK)), z = Math.floor(this.metres / ZONE);
     this.stream.sync([c - 1, c, c + 1].filter((i) => i >= 0).map(String));
+    if (this.fair && (s.shield > 1 || this.twist === 1)) this.swap();
     if (z > this.zone) { this.zone = z; this.tell('zone'); }
     for (const b of this.stream.chunks) if (b.rest && b.rest === s.at) { b.rest = null; lava.rest(s.y); this.tell('rest'); }
     if (s.launches > 0 && s.boost <= 0) {
@@ -77,6 +80,18 @@ export class Climb {
     if (Math.abs(s.x) > 540 && !s.at) { s.x = clamp(s.x, -540, 540); if (s.vx * s.x > 0) s.vx *= -0.65; }
   }
 
+  /** Taking it would change nothing: no room for a third shield, and drops are doubled the whole day already. */
+  private idle(k: number) { const { id } = POWERS[k]; return id === 'shield' ? this.sim.shield > 1 : id === 'double' && this.twist === 1; }
+  /** Puts another power in the place of an idle one, never the same as its neighbour. */
+  private swap() {
+    const { picks } = this.sim, n = POWERS.length;
+    for (const p of picks) if (p.kind === 'power' && !p.off && this.idle(p.power!)) {
+      const pair = picks.find((q) => q !== p && q.kind === 'power' && q.y === p.y)?.power;
+      let k = (p.power! + 1 + (Math.round(-p.y) % (n - 1))) % n;
+      while (k === pair || this.idle(k)) k = (k + 1) % n;
+      p.power = k;
+    }
+  }
   private blast() { this.sim.boost = 1.25; this.tell('blast'); }
   private take(id: PowerId) {
     const s = this.sim, { lava } = this;
