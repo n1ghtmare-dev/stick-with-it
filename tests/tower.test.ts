@@ -38,8 +38,30 @@ test('zones come in a new order and do not repeat side by side', () => {
   const line = (seed: number) => Array.from({ length: 30 }, (_, k) => zoneAt(k * 100 + 1, seed).ru);
   assert.deepEqual(line(5), line(5));
   assert.notDeepEqual(line(5), line(6));
-  for (let seed = 1; seed < 200; seed++) line(seed).forEach((z, i, a) => assert.ok(!i || a[i - 1] !== z, `seed ${seed}: ${z} twice`));
+  for (let seed = 1; seed < 200; seed++) for (const rules of [1, 2]) Array.from({ length: 30 }, (_, k) => zoneAt(k * 100 + 1, seed, rules).ru).forEach((z, i, a) => assert.ok(!i || a[i - 1] !== z, `seed ${seed}: ${z} twice`));
   assert.ok(new Set(line(5)).size >= 11);
+});
+
+test('a look does not come back soon and no kind of zone is left out', () => {
+  for (let seed = 1; seed <= 200; seed++) {
+    const looks = Array.from({ length: 34 }, (_, k) => towerChunk(k * 2, seed).biome), names = Array.from({ length: 34 }, (_, k) => zoneAt(k * 100 + 1, seed).ru);
+    assert.equal(new Set(looks.slice(0, 5)).size, 5, `seed ${seed}: ${looks.slice(0, 5)}`);
+    looks.forEach((b, i) => assert.ok(!looks.slice(Math.max(0, i - 3), i).includes(b), `seed ${seed}: look ${b} again at ${i}`));
+    names.forEach((z, i) => assert.ok(z === 'Золото!' || !names.slice(Math.max(0, i - 7), i).includes(z), `seed ${seed}: ${z} again at ${i}`));
+    assert.ok(new Set(names).size >= 11, `seed ${seed}: ${new Set(names).size} kinds`);
+  }
+});
+
+test('one resting place in six has a shield, never two of them close together', () => {
+  for (let seed = 1; seed <= 200; seed++) {
+    const at = Array.from({ length: 30 }, (_, k) => k + 1).filter((k) => towerChunk(k * 2, seed).sim.picks.some((p) => p.kind === 'power' && POWERS[p.power!].id === 'shield'));
+    assert.equal(at.length, 5, `seed ${seed}: ${at}`);
+    at.forEach((k, i) => assert.ok(!i || k - at[i - 1] > 2, `seed ${seed}: ${at}`));
+  }
+});
+
+test('the daily route changes its rules overnight', () => {
+  assert.deepEqual([0, 20812, 20813].map((day) => new Climb(day, 5).rules), [2, 1, 2]);
 });
 
 test('every resting place offers two different powers and taking one bursts the other', () => {
@@ -79,15 +101,15 @@ test('no idle power is offered: a third shield, or double drops on their own day
   const ids = (c: Climb) => pairs(c).flat().map((k) => POWERS[k].id), seen = new Set<string>();
   let old = 0, one = 0;
   for (let seed = 1; seed <= 40; seed++) for (const day of [0, 1]) {
-    for (const [fair, shields] of [[true, 2], [true, 1], [false, 2]] as const) {
-      const c = new Climb(day, seed, undefined, undefined, fair), s = c.sim;
+    for (const [rules, shields] of [[2, 2], [2, 1], [1, 2], [1, 1], [0, 2]] as const) {
+      const c = new Climb(day, seed, undefined, undefined, rules), s = c.sim;
       s.shield = shields;
       for (const chunk of [2, 6, 10]) {
         // Carried up to the resting place; the lava has not started yet.
         s.at = null; s.x = 500; s.y = s.oy = -chunk * CLIMB_CHUNK - 40; s.vx = s.vy = 0; s.shield = shields; c.step(); s.events.length = 0;
         const got = pairs(c), all = ids(c);
         assert.ok(got.length > 0);
-        if (!fair) { old += +all.includes('shield'); continue; }
+        if (!rules) { old += +all.includes('shield'); continue; }
         for (const [a, b] of got) assert.ok(b !== undefined && a !== b, `two different powers, seed ${seed}`);
         if (shields === 2) { assert.ok(!all.includes('shield'), `shield, seed ${seed}`); all.forEach((q) => seen.add(q)); } else one += +all.includes('shield');
         if (day === 1) assert.ok(!all.includes('double'), `double, seed ${seed}`);

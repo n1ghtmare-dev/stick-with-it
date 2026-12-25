@@ -24,7 +24,7 @@ import { R, STEP, Sim, laserOn } from './sim.ts';
 import type { Body, SimEvent, Snapshot } from './sim.ts';
 import { earn, persist, save } from './store.ts';
 import type { Present } from './store.ts';
-import { POWERS, ZONE } from './tower.ts';
+import { POWERS, ZONE, rulesOf } from './tower.ts';
 import type { PowerId } from './tower.ts';
 import { Climb, dailySeed } from './climb.ts';
 import { aimOf, openLevel, pack, shoot, toShot } from './tape.ts';
@@ -198,10 +198,10 @@ export class Game {
   }
 
   playClimb(daily: boolean, day: number) { this.tower(daily ? day : 0, daily ? dailySeed(day) : (Math.random() * 1e9) | 0); }
-  private tower(day: number, seed: number, fair = true) {
+  private tower(day: number, seed: number, rules = rulesOf(day)) {
     this.clearWorld();
     this.mode = 'climb'; this.daily = day > 0;
-    this.climb = new Climb(day, seed, (c) => this.adopt(c), (c) => this.unload(c), fair);
+    this.climb = new Climb(day, seed, (c) => this.adopt(c), (c) => this.unload(c), rules);
     this.sim = this.climb.sim; this.stream = this.climb.stream;
     this.goo = this.climb.lava.y;
     this.setBiome(0, true); this.focus();
@@ -210,7 +210,7 @@ export class Game {
 
   /** Plays somebody's run back; `look` is what their blob wears. */
   playTape(q: Tape, look: Look) {
-    if (q.kind === 'c') this.tower(q.n, q.seed, !!q.fair); else this.playLevel(q.n);
+    if (q.kind === 'c') this.tower(q.n, q.seed, q.rules ?? 0); else this.playLevel(q.n);
     this.tape = q; this.actor = look; this.after = 0;
     // Nobody wants to watch a long look around before the first launch.
     const skip = (q.shots[0]?.t ?? 0) - 110;
@@ -219,7 +219,8 @@ export class Game {
   }
   /** A challenge: the player climbs the tower of the tape, and the friend's run climbs along as a ghost. */
   playDare(q: Tape, who: { name: string; look: Look }, ghost = true) {
-    this.tower(q.n, q.seed);
+    // The friend's own tower; swapping idle powers does not change it.
+    this.tower(q.n, q.seed, Math.max(1, q.rules ?? 0));
     if (ghost) this.ghost = { run: new Ghost(q), skin: skinOf(who.look?.[0]), hat: hatOf(who.look?.[1]), blob: new Blob(), name: this.makeLabel({ x: 0, y: 0, ru: who.name, en: who.name, size: 25, rot: 0 }) };
     this.tick = headStart(q, this.climb!, this.ghost?.run ?? null);
     this.focus(); this.hooks.hud();
@@ -230,7 +231,7 @@ export class Game {
   /** The run so far as a tape; ends at the current step. */
   record(): string {
     const c = this.climb;
-    return pack({ kind: c ? 'c' : 'l', n: c ? c.day : this.level, seed: c?.seed ?? 0, end: this.tick, shots: this.rec, fair: c?.fair });
+    return pack({ kind: c ? 'c' : 'l', n: c ? c.day : this.level, seed: c?.seed ?? 0, end: this.tick, shots: this.rec, rules: c?.rules });
   }
   /** Launches of the played back run that are due now. */
   private feed() { const q = this.tape!; while (q.shots[this.next]?.t === this.tick) { shoot(this.sim, q.shots[this.next++]); this.flushEvents(); this.hooks.hud(); } }

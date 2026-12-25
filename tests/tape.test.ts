@@ -16,8 +16,8 @@ import type { Shot } from '../src/game/tape.ts';
 import { towerChunk } from '../src/game/tower.ts';
 
 /** A lively player who jumps around without much thought: enough to touch platforms, powers, orbs and lava. */
-function play(day: number, seed: number, dice: number) {
-  const c = new Climb(day, seed), s = c.sim, r = rng(dice), shots: Shot[] = [];
+function play(day: number, seed: number, dice: number, rules?: number) {
+  const c = new Climb(day, seed, undefined, undefined, rules), s = c.sim, r = rng(dice), shots: Shot[] = [];
   let wait = 40;
   for (; !s.dead && c.tick < 120 * 90; c.step(), s.events.length = 0) {
     if (--wait > 0) continue;
@@ -25,7 +25,7 @@ function play(day: number, seed: number, dice: number) {
     if (shoot(s, q)) shots.push(q);
     wait = s.at || s.cannon ? 30 + r() * 90 : 20 + r() * 30;
   }
-  return { c, tape: pack({ kind: 'c', n: day, seed, end: c.tick, shots, fair: c.fair }) };
+  return { c, tape: pack({ kind: 'c', n: day, seed, end: c.tick, shots, rules: c.rules }) };
 }
 /** The best of many careless runs. */
 const good = (day: number, seed: number, n = 60) => Array.from({ length: n }, (_, i) => play(day, seed, i + 1)).sort((a, b) => b.c.metres - a.c.metres)[0];
@@ -41,9 +41,9 @@ test('a played back climb ends exactly like the real one', async () => {
 });
 
 test('tapes survive packing; broken and foreign ones are refused', () => {
-  const q = { kind: 'c' as const, n: 20810, seed: 987654321, end: 100000, shots: [{ t: 0, a: 0, p: 0 }, { t: 127, a: 65535, p: 255 }, { t: 128, a: 1, p: 7 }, { t: 90000, a: 40000, p: 128 }] };
+  const q = { kind: 'c' as const, rules: 0, n: 20810, seed: 987654321, end: 100000, shots: [{ t: 0, a: 0, p: 0 }, { t: 127, a: 65535, p: 255 }, { t: 128, a: 1, p: 7 }, { t: 90000, a: 40000, p: 128 }] };
   for (let n = 0; n <= 4; n++) assert.deepEqual(unpack(pack({ ...q, shots: q.shots.slice(0, n) })), { ...q, shots: q.shots.slice(0, n) });
-  assert.deepEqual(unpack(pack({ ...q, fair: true })), { ...q, fair: true });
+  for (const rules of [0, 1, 2]) assert.deepEqual(unpack(pack({ ...q, rules })), { ...q, rules });
   const s = pack(q);
   for (const bad of [null, 5, '', 'x', s.replace(/^\d+/, '999'), s.slice(0, -2), s + '!', s.replace('.c.', '.l.'), pack({ ...q, end: 50 }), s + 'A'.repeat(30000)]) assert.equal(unpack(bad), null, String(bad).slice(0, 40));
 });
@@ -60,14 +60,15 @@ test('known passages still finish every level', async () => {
   }
 });
 
-test('the tower is the one the kept tapes were made in', async () => {
-  // Red here means that the tower or the physics have changed: raise TAPE in tape.ts, then put the new numbers.
-  const sum = [1, 2, 3, 4].map((k) => play(k % 2 ? 0 : 20810 + k, k * 31, k).c).map((c) => `${c.metres}/${c.tick}/${Math.round(c.sim.x)}`);
+const GOLDEN_1 = ['24/833/346','42/774/-400','14/275/413','86/857/-225','922829949'];
+const GOLDEN_2 = ['24/833/346', '42/774/-400', '14/275/413', '86/857/-225', '-1044224376'];
+for (const [rules, golden] of [[1, GOLDEN_1], [2, GOLDEN_2]] as const) test(`the tower is the one the kept tapes were made in, rules ${rules}`, async () => {
+  // Red here means that the tower or the physics have changed. Tower: a new number in RULES. Physics: raise TAPE in tape.ts, then put the new numbers.
+  const sum = [1, 2, 3, 4].map((k) => play(k % 2 ? 0 : 20810 + k, k * 31, k, rules).c).map((c) => `${c.metres}/${c.tick}/${Math.round(c.sim.x)}`);
   let print = 0;
-  for (let i = 0; i < 40; i++) { const { sim: s } = towerChunk(i, 12345); for (const v of [...s.bodies.flatMap((b) => [b.x, b.y, b.a, b.n]), ...s.hazards.flatMap((h) => [h.hx, h.hy, h.r]), ...s.picks.flatMap((p) => [p.x, p.y]), ...s.cannons.map((c) => c.a0)]) print = (Math.imul(print, 31) + Math.round(v * 100)) | 0; }
-  assert.deepEqual([...sum, String(print)], GOLDEN);
+  for (let i = 0; i < 40; i++) { const { sim: s } = towerChunk(i, 12345, rules); for (const v of [...s.bodies.flatMap((b) => [b.x, b.y, b.a, b.n]), ...s.hazards.flatMap((h) => [h.hx, h.hy, h.r]), ...s.picks.flatMap((p) => [p.x, p.y]), ...s.cannons.map((c) => c.a0)]) print = (Math.imul(print, 31) + Math.round(v * 100)) | 0; }
+  assert.deepEqual([...sum, String(print)], golden);
 });
-const GOLDEN = ['24/833/346','42/774/-400','14/275/413','86/857/-225','922829949'];
 
 test('a level restarted by hand plays back the same as a fresh one', async () => {
   const q = unpack(HINTS[18])!, s = openLevel(18).sim, start = s.save();
@@ -127,11 +128,11 @@ test('levels: the server plays the tape itself and keeps the best passage', asyn
 test('runs from before the rule about idle powers play back as they were', async () => {
   // Picked runs that take a power the new rule would have swapped, on days of double drops.
   for (const [day, k] of [[20109, 747], [20045, 1211], [20137, 394]]) {
-    const ends = [false, true].map((fair) => {
-      const c = new Climb(day, dailySeed(day), undefined, undefined, fair), s = c.sim, r = rng(k), shots: Shot[] = [];
+    const ends = [0, 1].map((rules) => {
+      const c = new Climb(day, dailySeed(day), undefined, undefined, rules), s = c.sim, r = rng(k), shots: Shot[] = [];
       let wait = 40;
       for (; !s.dead && c.tick < 120 * 60; c.step(), s.events.length = 0) { if (--wait > 0) continue; const q = toShot(r() - 0.5 - s.x / 900, -0.4 - r(), 0.55 + r() * 0.45, c.tick); if (shoot(s, q)) shots.push(q); wait = 25 + r() * 70; }
-      return { c, tape: unpack(pack({ kind: 'c', n: day, seed: c.seed, end: c.tick, shots, fair }))! };
+      return { c, tape: unpack(pack({ kind: 'c', n: day, seed: c.seed, end: c.tick, shots, rules }))! };
     });
     for (const { c, tape } of ends) { const got = await judge(tape); assert.deepEqual([got.metres, got.ticks], [c.metres, c.tick], `run ${k}`); }
     assert.notEqual(ends[0].c.metres, ends[1].c.metres, 'the rule matters in this run');
