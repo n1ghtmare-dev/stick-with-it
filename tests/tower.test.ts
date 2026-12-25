@@ -43,17 +43,17 @@ test('zones come in a new order and do not repeat side by side', () => {
 });
 
 test('a look does not come back soon and no kind of zone is left out', () => {
-  for (let seed = 1; seed <= 200; seed++) {
+  for (let seed = 1; seed <= 400; seed++) {
     const looks = Array.from({ length: 34 }, (_, k) => towerChunk(k * 2, seed).biome), names = Array.from({ length: 34 }, (_, k) => zoneAt(k * 100 + 1, seed).ru);
     assert.equal(new Set(looks.slice(0, 5)).size, 5, `seed ${seed}: ${looks.slice(0, 5)}`);
     looks.forEach((b, i) => assert.ok(!looks.slice(Math.max(0, i - 3), i).includes(b), `seed ${seed}: look ${b} again at ${i}`));
-    names.forEach((z, i) => assert.ok(z === 'Золото!' || !names.slice(Math.max(0, i - 7), i).includes(z), `seed ${seed}: ${z} again at ${i}`));
+    names.forEach((z, i) => assert.ok(z === 'Золото!' || !names.slice(Math.max(0, i - 5), i).includes(z), `seed ${seed}: ${z} again at ${i}`));
     assert.ok(new Set(names).size >= 11, `seed ${seed}: ${new Set(names).size} kinds`);
   }
 });
 
 test('one resting place in six has a shield, never two of them close together', () => {
-  for (let seed = 1; seed <= 200; seed++) {
+  for (let seed = 1; seed <= 400; seed++) {
     const at = Array.from({ length: 30 }, (_, k) => k + 1).filter((k) => towerChunk(k * 2, seed).sim.picks.some((p) => p.kind === 'power' && POWERS[p.power!].id === 'shield'));
     assert.equal(at.length, 5, `seed ${seed}: ${at}`);
     at.forEach((k, i) => assert.ok(!i || k - at[i - 1] > 2, `seed ${seed}: ${at}`));

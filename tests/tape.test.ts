@@ -61,7 +61,7 @@ test('known passages still finish every level', async () => {
 });
 
 const GOLDEN_1 = ['24/833/346','42/774/-400','14/275/413','86/857/-225','922829949'];
-const GOLDEN_2 = ['24/833/346', '42/774/-400', '14/275/413', '86/857/-225', '-1044224376'];
+const GOLDEN_2 = ['24/833/346', '42/774/-400', '14/275/413', '86/857/-225', '-44587599'];
 for (const [rules, golden] of [[1, GOLDEN_1], [2, GOLDEN_2]] as const) test(`the tower is the one the kept tapes were made in, rules ${rules}`, async () => {
   // Red here means that the tower or the physics have changed. Tower: a new number in RULES. Physics: raise TAPE in tape.ts, then put the new numbers.
   const sum = [1, 2, 3, 4].map((k) => play(k % 2 ? 0 : 20810 + k, k * 31, k, rules).c).map((c) => `${c.metres}/${c.tick}/${Math.round(c.sim.x)}`);

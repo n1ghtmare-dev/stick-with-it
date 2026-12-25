@@ -175,23 +175,23 @@ const GOLD: Zone = { ru: 'Золото!', en: 'Gold Rush!', biome: 0, make(p) {
   });
 } };
 
-const GOLDS = [0, 1, 2, 3, 4].map((biome) => ({ ...GOLD, biome }));
-
 const START = ZONES[0];
 const golden = (k: number, seed: number) => k > 2 && hash2(k, seed, 5) % 6 === 0 && hash2(k - 1, seed, 5) % 6 !== 0;
-const line: { seed: number; z: number[] } = { seed: -1, z: [] };
-/** Order by looks: all five in the first five zones, later never one of the last three; of a look comes the zone not seen the longest. */
+/** Looks a zone may wear, by its place in ZONES: ice stays ice and mushrooms grow in the jungle, but ledges are at home anywhere. */
+const WEAR = [[0, 1], [1], [2], [3], [4], [3, 0], [2, 4], [0, 4], [0, 1, 2], [1, 0], [4, 3]];
+const line: { seed: number; ids: number[]; zones: Zone[] } = { seed: -1, ids: [], zones: [] };
+/** All five looks in the first five zones, later never one of the last three; of the zones that fit comes one not seen the longest. */
 function ordered(k: number, seed: number): Zone {
-  if (line.seed !== seed) { line.seed = seed; line.z = [0]; }
-  const { z } = line, look = (i: number) => ZONES[i].biome;
-  while (z.length <= k) {
-    const i = z.length, last = z.slice(i < 5 ? 0 : -3).map(look), free = ZONES.map((_, q) => q).filter((q) => !last.includes(look(q)));
-    const bio = look(free[hash2(i, seed, 9) % free.length]), same = free.filter((q) => look(q) === bio), age = same.map((q) => z.findLastIndex((v, j) => v === q && !golden(j, seed))), old = Math.min(...age);
-    const pick = same.filter((_, q) => age[q] === old);
-    z.push(pick[hash2(i, seed, 13) % pick.length]);
+  if (line.seed !== seed) { line.seed = seed; line.ids = [0]; line.zones = [START]; }
+  const { ids, zones } = line;
+  while (zones.length <= k) {
+    const i = zones.length, last = zones.slice(i < 5 ? 0 : -3).map((z) => z.biome), free = WEAR.map((w) => w.filter((b) => !last.includes(b)));
+    const age = ZONES.map((_, q) => (free[q].length ? ids.lastIndexOf(q) : i)), old = Math.min(...age), pick = ZONES.map((_, q) => q).filter((q) => age[q] === old);
+    const id = pick[hash2(i, seed, 9) % pick.length], biome = free[id][hash2(i, seed, 13) % free[id].length], gold = golden(i, seed);
+    // Gold comes in the look that is due, so it repeats nothing either.
+    ids.push(gold ? -1 : id); zones.push({ ...(gold ? GOLD : ZONES[id]), biome });
   }
-  // Gold looks like the zone it stands for, so it repeats nothing either.
-  return golden(k, seed) ? GOLDS[look(z[k])] : ZONES[z[k]];
+  return zones[k];
 }
 /** Order of zones. Before rule 2: every kind once in random order, then all of them again in another one. */
 function kind(k: number, seed: number, rules: number): Zone {
