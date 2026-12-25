@@ -76,6 +76,9 @@ svg .f { fill: currentColor; stroke: none; }
 .modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--gap); }
 .modes .btn { flex-direction: column; gap: 7px; min-height: 106px; padding: 13px 4px 12px; font-size: 18px; }
 .modes svg { width: 32px; height: 32px; }
+.modes small.held { color: #ffe9a0; opacity: 1; }
+/* A climb that waits: go on, or start anew. */
+.again { display: grid; grid-template-columns: 1fr auto; gap: var(--gap); }
 .modes small { font-size: 14px; margin-top: 2px; white-space: nowrap; }
 /* Secondary places: quiet, equal, as wide as everything above. */
 .dock { display: grid; grid-template-columns: repeat(5, 1fr); padding: 5px; border-radius: var(--r-l); background: rgba(9, 31, 39, .78); }

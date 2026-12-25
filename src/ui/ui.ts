@@ -14,8 +14,8 @@ import { TIERS, heightOf, rankName, rankOf } from '../net/rank.ts';
 import { BOXES, HATS, HUNTED, JAR, LEAGUE, LUCK, PITY, PRICES, RANK_GIFTS, RARITY, REF, SKINS, TRAILS, WARES, WEEK, chancesOf, dealsOf, keyOf } from '../game/goods.ts';
 import type { From, Shelf, Ware } from '../game/goods.ts';
 import { LEVELS, PER_WORLD, WORLDS } from '../game/levels.ts';
-import { ACHS, airLesson, boxes, buyBox, checkAchievements, earn, finishLevel, giftReady, jarOf, leagueClaims, openBox, owns, parOf, persist, progress, progressGifts, rankGifts, refClaims, refCount, save, setHunt, starsOf, streakDay, takeClaim, takeGift, today, totalStars, unlocked, wipe } from '../game/store.ts';
-import type { Ach, Claim, Present } from '../game/store.ts';
+import { ACHS, airLesson, boxes, buyBox, checkAchievements, earn, finishLevel, giftReady, heldRun, holdRun, jarOf, leagueClaims, openBox, owns, parOf, persist, progress, progressGifts, rankGifts, refClaims, refCount, save, setHunt, starsOf, streakDay, takeClaim, takeGift, today, totalStars, unlocked, wipe } from '../game/store.ts';
+import type { Ach, Claim, Held, Present } from '../game/store.ts';
 import { postStory } from '../platform/story.ts';
 import type { Card } from '../platform/story.ts';
 import { unpack } from '../game/tape.ts';
@@ -150,6 +150,9 @@ export class UI {
       if (document.hidden) reportVisit(progress());
       if (document.hidden && this.g.mode !== 'menu' && this.g.mode !== 'duel' && !this.g.watching && !this.g.paused && !this.g.sim.won && !this.g.sim.dead) this.pause();
     });
+    // The phone may close the game at any moment.
+    setInterval(() => { if (!this.g.paused) this.hold(); }, 1000);
+    window.addEventListener('pagehide', () => this.hold());
     window.addEventListener('pagehide', (e) => { if (!e.persisted && this.room && !this.spar) this.link.bail(); });
     game.hooks = {
       net: () => {}, duelDead: () => {}, botDead: (m, k) => this.spar?.died(1, m, k),
@@ -158,6 +161,7 @@ export class UI {
       air: () => { if (!save.air) { save.air = true; persist(); } this.lesson(); },
       win: (gems, launches, ms) => this.win(gems, launches, ms),
       climbEnd: (m, gems) => this.climbEnd(m, gems),
+      popped: () => this.hold(true),
       toast: (ru, en) => this.toast(this.t(ru, en)),
       passed: (m) => { const h = document.getElementById('hm'); if ((m.own || m.beat) && h) { h.classList.add('gold'); this.toast(m.beat ? `${esc(m.name)} ${this.t('позади!', 'is behind!')}` : this.t('Новый рекорд!', 'New best!'), STAR); } },
       tapeEnd: () => this.credits(),
@@ -239,7 +243,7 @@ export class UI {
   /* ───────────── menu ───────────── */
 
   menu(fresh = true) {
-    this.dared = null;
+    this.dared = null; this.stale();
     if (fresh || this.g.mode !== 'menu') this.g.playMenu();
     guardClose(false);
     const next = this.nextLevel(), logo = ['Stick', 'With It'].map((w, j) => [...w].map((c, i) => (c === ' ' ? ' ' : `<span style="animation-delay:${-(i + j * 5) * 0.23}s">${c}</span>`)).join('')).join('<br>');
@@ -254,7 +258,7 @@ export class UI {
         <button class="btn pink big play pop" data-a="duel" id="dz">${I.swords}<span>${this.t('Дуэль', 'Duel')}<small></small></span></button>
         <div class="modes">
           <button class="btn blue pop" style="animation-delay:.05s" data-a="play">${I.play}<span>${this.t('Уровень', 'Level')}<small>${next + 1} ${this.t('из', 'of')} ${LEVELS.length}</small></span></button>
-          <button class="btn pop" style="animation-delay:.1s" data-a="climb">${I.up}<span>${this.t('Подъём', 'Climb')}<small>${save.climb ? save.climb + this.t(' м', ' m') : this.t('на рекорд', 'endless')}</small></span></button>
+          <button class="btn pop" style="animation-delay:.1s" data-a="climb">${I.up}<span>${this.t('Подъём', 'Climb')}${heldRun(false) || heldRun(true) ? `<small class="held">${this.t('продолжить', 'continue')}</small>` : `<small>${save.climb ? save.climb + this.t(' м', ' m') : this.t('на рекорд', 'endless')}</small>`}</span></button>
           <button class="btn pop" style="animation-delay:.15s" data-a="free">${I.globe}<span>${this.t('Мир', 'World')}<small>${this.t('свободный', 'free roam')}</small></span></button>
         </div>
         <nav class="dock pop" style="animation-delay:.2s">
@@ -585,14 +589,68 @@ export class UI {
     if (!this.g.intro) this.toast(`${i + 1}. ${this.t(LEVELS[i].ru, LEVELS[i].en)}`);
   }
   private climbMenu() {
-    const back = () => this.menu(false), best = save.daily[0] === today() ? save.daily[1] : 0;
+    const back = () => this.menu(false), best = save.daily[0] === today() ? save.daily[1] : 0, free = heldRun(false), route = heldRun(true), twist = this.t(TWISTS[today() % TWISTS.length].ru, TWISTS[today() % TWISTS.length].en);
+    // A climb that waits goes on with one tap; the small button starts anew.
+    const row = (h: Held | null, a: string, cls: string, icon: string, name: string, small: string) => (h ? `<div class="again"><button class="btn ${cls}" data-a="${a}">${I.play}<span>${this.t('Продолжить', 'Continue')}: ${h.m} ${this.t('м', 'm')}<small>${name}</small></span></button><button class="btn teal ico" data-a="${a}0" aria-label="${this.t('Начать заново', 'Start over')}">${I.again}</button></div>` : `<button class="btn ${cls}" data-a="${a}">${icon}<span>${name}<small>${small}</small></span></button>`);
     this.show(`<div class="panel"><h2>${this.t('Подъём', 'Climb')}</h2><p>${this.t('Снизу лава. Каждые 100 м новая зона.', 'Lava is rising. A new zone every 100 m.')}</p>
-      <button class="btn blue" data-a="run">${I.up}<span>${this.t('Новый забег', 'New run')}<small>${this.t('рекорд', 'best')} ${save.climb} ${this.t('м', 'm')}</small></span></button>
-      <button class="btn" data-a="day">${I.cup}<span>${this.t('Трасса дня', 'Daily route')}<small>${this.t(TWISTS[today() % TWISTS.length].ru, TWISTS[today() % TWISTS.length].en)}${best ? ` · ${best} ${this.t('м', 'm')}` : ''}</small></span></button>
+      ${row(free, 'run', 'blue', I.up, free ? this.t('Забег на рекорд', 'Record run') : this.t('Новый забег', 'New run'), `${this.t('рекорд', 'best')} ${save.climb} ${this.t('м', 'm')}`)}
+      ${row(route, 'day', '', I.cup, this.t('Трасса дня', 'Daily route'), `${twist}${best ? ` · ${best} ${this.t('м', 'm')}` : ''}`)}
       <button class="btn teal" data-a="top">${I.top}${this.t('Таблица лидеров', 'Leaderboard')}</button>
-      <button class="btn teal" data-a="back">${this.t('Назад', 'Back')}</button></div>`, 'shade center', { top: () => this.board('day'), run: () => this.climb(false), day: () => this.climb(true), back }, back);
+      <button class="btn teal" data-a="back">${this.t('Назад', 'Back')}</button></div>`, 'shade center', { top: () => this.board('day'), run: () => (free ? this.goOn(false) : this.climb(false)), day: () => (route ? this.goOn(true) : this.climb(true)), run0: () => this.climb(false), day0: () => this.climb(true), back }, back);
   }
-  private climb(daily: boolean) { this.dared = null; this.daily = daily; this.day = today(); this.run = openRun(daily ? this.day : 0); this.g.playClimb(daily, this.day); guardClose(true); this.hudScreen(); this.goals(daily); }
+  private climb(daily: boolean) {
+    this.dared = null; this.stale();
+    if (heldRun(daily)) { this.anew(daily); return; }
+    this.daily = daily; this.day = today(); this.run = this.open(daily ? this.day : 0); this.g.playClimb(daily, this.day); guardClose(true); this.hudScreen(); this.goals(daily);
+  }
+
+  /* ───────────── a climb that waits ───────────── */
+
+  /** The server knows one run of a player at a time, so a new one opens only after the old one is closed. */
+  private closing: Promise<unknown> = Promise.resolve();
+  private open(day: number, tape = '') { return this.closing.then(() => openRun(day, tape)); }
+  /** Can the climb on screen be left and gone on with later? A challenge cannot: it is a race from the start to the end. */
+  private get holds() { const g = this.g; return g.mode === 'climb' && !g.watching && !this.dared && g.height > 0; }
+  /** Remembers the climb as it is now. A popped one is remembered too: closing the game in time does not undo the fall. */
+  private hold(over = false) {
+    const g = this.g;
+    if (this.holds && (over || !g.sim.dead)) holdRun(this.daily, { t: g.record(), m: g.height, gems: g.sim.gems, day: this.daily ? this.day : 0, ...(over ? { over } : {}) });
+  }
+  private goOn(daily: boolean) {
+    const h = heldRun(daily), q = h && unpack(h.t, true);
+    if (!h || !q) { this.climbMenu(); return; }
+    this.dared = null; this.daily = daily; this.day = h.day || today();
+    this.run = this.open(h.day, h.t);
+    this.g.resumeClimb(q); guardClose(true); this.hudScreen(); this.goals(daily);
+    // Straight into a flight would be cruel: look around first.
+    this.pause();
+  }
+  /** Counts a climb nobody will go on with, as if it had ended where it was left. */
+  private finish(h: Held) {
+    this.dared = null; this.daily = h.day > 0; this.day = h.day || today();
+    holdRun(this.daily, null);
+    const { reward } = this.bankClimb(h.m, h.gems);
+    this.closing = closeRun(this.open(h.day, h.t), h.m, h.day, h.t);
+    return reward;
+  }
+  /** Climbs that cannot go on: popped while the game was closing, yesterday's route, or a tower that has changed with an update. */
+  private stale() {
+    for (const daily of [false, true]) {
+      const h = heldRun(daily);
+      if (!h || (!h.over && (!daily || h.day === today()) && unpack(h.t, true))) continue;
+      const n = this.finish(h);
+      this.toast(`${daily ? this.t('Трасса дня', 'Daily route') : this.t('Прошлый забег', 'Last run')}: ${h.m} ${this.t('м', 'm')}, +${n}`, GEM);
+      this.achievements();
+    }
+  }
+  private anew(daily: boolean) {
+    const h = heldRun(daily)!, back = () => this.climbMenu();
+    if (this.g.mode !== 'menu') this.g.playMenu();
+    this.show(`<div class="panel"><h2>${this.t('Начать заново?', 'Start over?')}</h2><p>${this.t(`Забег на ${h.m} м закончится. Капли и высоту засчитаем.`, `The run at ${h.m} m will end. Its drops and height will count.`)}</p>
+      <button class="btn blue" data-a="go">${I.play}${this.t('Продолжить', 'Continue')}: ${h.m} ${this.t('м', 'm')}</button>
+      <button class="btn" data-a="new">${I.again}${this.t('Начать заново', 'Start over')}</button>
+      <button class="btn teal" data-a="back">${this.t('Назад', 'Back')}</button></div>`, 'shade center', { go: () => this.goOn(daily), new: () => { this.finish(h); this.climb(daily); this.achievements(); }, back }, back);
+  }
   private marks: Mark[] = [];
   /** Lines in the tower: friends, the nearest players above the own best and the leader. */
   private goals(daily: boolean) {
@@ -789,7 +847,7 @@ export class UI {
   /** The same tower with the ghost of the friend. Without a run on the server nothing reaches the leaderboard. */
   private race(d: Dare) {
     this.film = null; setHaptics(save.set.vib);
-    this.dared = d; this.day = today(); this.daily = d.tape.n === this.day; this.run = this.daily ? openRun(this.day) : Promise.resolve('');
+    this.dared = d; this.day = today(); this.daily = d.tape.n === this.day; this.run = this.daily ? this.open(this.day) : Promise.resolve('');
     this.g.playDare(d.tape, { name: d.name, look: d.look }, save.set.ghost); guardClose(true); this.hudScreen();
     this.marks = [{ m: d.m, name: d.name.slice(0, 16), beat: true, c: SKINS.find((s) => s.id === d.look[0])?.a ?? 0x5ce1ff }];
     this.g.setMarks(this.marks);
@@ -956,10 +1014,10 @@ export class UI {
     this.card.show({
       code: c.code, name: c.from.name, ru: this.lang === 'ru', score: f && f.w + f.l ? [f.w, f.l] : null,
       face: face(SKINS.find((q) => q.id === c.from.skin) ?? SKINS[0], c.from.hat && HATS.some((h) => h.id === c.from.hat) ? g.gl.atlas.icon('hat_' + c.from.hat) : '', 'happy'),
-      note: !climbing() ? '' : this.counts ? this.t(`Забег засчитаем: ${g.metres} м`, `Your run will count: ${g.metres} m`) : this.t('Капли за забег останутся у тебя', 'You keep the drops of this run'),
+      note: !climbing() ? '' : this.holds ? this.t(`Забег подождёт: ${g.metres} м`, `Your run will wait: ${g.metres} m`) : this.counts ? this.t(`Забег засчитаем: ${g.metres} м`, `Your run will count: ${g.metres} m`) : this.t('Капли за забег останутся у тебя', 'You keep the drops of this run'),
       accept: () => {
-        // The interrupted climb is not wasted.
-        if (climbing()) { if (this.dared) this.settle(this.dared, g.metres); this.bankClimb(g.metres, g.sim.gems); void closeRun(this.run, g.metres, this.daily ? this.day : 0, g.record()); }
+        // The interrupted climb waits; a challenge cannot, so it counts as it is.
+        if (this.holds) this.hold(); else if (climbing()) { if (this.dared) this.settle(this.dared, g.metres); this.bankClimb(g.metres, g.sim.gems); void closeRun(this.run, g.metres, this.daily ? this.day : 0, g.record()); }
         if (this.film) { this.film = null; setHaptics(save.set.vib); }
         this.dared = null; this.unpause = () => {};
         done();
@@ -1378,9 +1436,9 @@ export class UI {
   private toLevel(i: number) { return () => { if (this.g.mode === 'level' && this.g.level === i) this.pause(); else this.level(i, false); }; }
   private pause() {
     if (this.g.sim.won) return;
-    this.g.paused = true;
+    this.g.paused = true; this.hold();
     const m = this.g.mode;
-    this.show(`<div class="panel"><h2>${this.t('Пауза', 'Paused')}</h2><button class="btn blue" data-a="go">${I.play}${this.t('Дальше', 'Resume')}</button>
+    this.show(`<div class="panel"><h2>${this.t('Пауза', 'Paused')}</h2>${this.holds ? `<p>${this.t(`${this.g.height} м. Можно выйти и продолжить потом с этого места.`, `${this.g.height} m. You can leave and go on from here later.`)}</p>` : ''}<button class="btn blue" data-a="go">${I.play}${this.t('Дальше', 'Resume')}</button>
       ${m === 'level' ? `<button class="btn" data-a="again">${I.again}${this.t('Заново', 'Restart')}</button><div class="pair"><button class="btn teal" data-a="passes">${I.play}${this.t('Повторы', 'Replays')}</button><button class="btn teal" data-a="levels">${this.t('Уровни', 'Levels')}</button></div>` : ''}
       ${m === 'free' ? `<button class="btn" data-a="origin">${I.home}${this.t('На стартовый остров', 'Back to the first island')}</button>` : ''}
       <button class="btn teal" data-a="set">${I.gear}${this.t('Настройки', 'Settings')}</button><button class="btn teal" data-a="home">${I.home}${this.t('В меню', 'Main menu')}</button></div>`, 'shade center', {
@@ -1418,11 +1476,13 @@ export class UI {
     const best = this.counts && m > save.climb, { paid, full } = earn(gems + Math.floor(m / 10));
     if (best) save.climb = m;
     if (full) this.pending.push(full);
-    if (this.daily) save.daily = save.daily[0] === this.day ? [this.day, Math.max(save.daily[1], m)] : [this.day, m];
+    // A run from yesterday must not wipe today's result.
+    if (this.daily && this.day >= save.daily[0]) save.daily = save.daily[0] === this.day ? [this.day, Math.max(save.daily[1], m)] : [this.day, m];
     persist();
     return { best, reward: paid };
   }
   private climbEnd(m: number, gems: number) {
+    if (!this.dared) holdRun(this.daily, null);
     const tape = this.g.record(), day = this.daily ? this.day : 0, dare = this.dared, counts = this.counts, up = dare ? m - dare.m : 0, won = up > 0, unit = this.t('м', 'm');
     const { best, reward } = this.bankClimb(m, gems), next = dare ? undefined : this.marks.filter((q) => !q.own && q.m > m).sort((a, b) => a.m - b.m)[0];
     const rival = dare ? `<b>${esc(dare.name)}</b>` : '', race = !dare ? '' : won ? `${rival}: ${dare.m} ${unit}, ${this.t('ты выше на', 'you are higher by')} <b>${up} ${unit}</b>` : up ? `${rival} ${this.t('впереди на', 'is ahead by')} <b>${-up} ${unit}</b>` : this.t('Ничья! Нужен ещё метр', 'A tie! One more metre');

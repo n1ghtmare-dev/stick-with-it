@@ -27,7 +27,7 @@ import type { Present } from './store.ts';
 import { POWERS, ZONE, rulesOf } from './tower.ts';
 import type { PowerId } from './tower.ts';
 import { Climb, dailySeed } from './climb.ts';
-import { aimOf, openLevel, pack, shoot, toShot } from './tape.ts';
+import { aimOf, openLevel, pack, rewind, shoot, toShot } from './tape.ts';
 import type { Shot, Tape } from './tape.ts';
 import { Ghost, headStart } from './ghost.ts';
 import { revive, worth } from './haven.ts';
@@ -42,6 +42,8 @@ export interface Hooks {
   hud(): void;
   win(gems: number, launches: number, ms: number): void;
   climbEnd(metres: number, gems: number): void;
+  /** The blob has popped in a climb; the result comes a moment later. */
+  popped(): void;
   /** A mark of a friend or the own record has been left behind. */
   passed(m: Mark): void;
   toast(ru: string, en: string): void;
@@ -208,6 +210,14 @@ export class Game {
     this.hooks.hud();
   }
 
+  /** Goes on with a climb from the step it was left at. */
+  resumeClimb(q: Tape) {
+    this.tower(q.n, q.seed, q.rules ?? 0);
+    const c = this.climb!;
+    rewind(q, c);
+    this.rec = q.shots.slice(); this.tick = q.end; this.metres = c.metres; this.powers = c.powers(); this.goo = c.lava.y;
+    this.setBiome(this.localBiome(), true); this.focus(); this.hooks.hud();
+  }
   /** Plays somebody's run back; `look` is what their blob wears. */
   playTape(q: Tape, look: Look) {
     if (q.kind === 'c') this.tower(q.n, q.seed, q.rules ?? 0); else this.playLevel(q.n);
@@ -228,6 +238,8 @@ export class Game {
   /** Twist of the daily route that is being climbed, -1 for none. */
   get twist(): number { return this.climb?.twist ?? -1; }
   get watching() { return !!this.tape; }
+  /** Height of the climb by its own rules: the number on screen follows a frame later. */
+  get height() { return this.climb?.metres ?? 0; }
   /** The run so far as a tape; ends at the current step. */
   record(): string {
     const c = this.climb;
@@ -741,7 +753,9 @@ export class Game {
         for (const o of this.sim.bodies) if (o.kind === 'solid' && Math.hypot(o.x - e.x, o.y - e.y) < o.br + 60) fx.stain(o, e.x - e.nx * R, e.y - e.ny * R, e.nx, e.ny, 1300, b);
         this.cam.shake = 16; this.after = 0; this.over = false; this.aim = null;
         if (!quiet && !this.tape) { save.stat.deaths++; this.deaths++; haptic('error'); }
-        play('die'); break;
+        play('die');
+        if (this.mode === 'climb' && !this.tape) this.hooks.popped();
+        break;
       case 'win': this.after = 0; this.over = false; this.wonAt = this.tick; fx.ring(e.x, e.y, 220, 0xffe9a0, 0.8); fx.burst(e.x, e.y, 60, 0xffd257, 900); for (const h of [0xff5d7a, 0x5ce1ff, 0x9bf06b, 0xffd23c]) for (let i = 0; i < 12; i++) fx.add(1, e.x, e.y, (Math.random() - 0.5) * 1100, -Math.random() * 1000, 1.4, 10 + Math.random() * 8, h, 1100, 1.2); play('win'); haptic('success'); break;
       case 'portal': fx.burst(e.x, e.y, 18, 0xb77bff, 500); fx.burst(e.nx, e.ny, 24, 0xffa04a, 600); fx.ring(e.nx, e.ny, 120, 0xffc08a); play('portal'); haptic('medium'); break;
       case 'cannon': this.cannonKick = -0.5; play('cannon'); haptic('light'); break;

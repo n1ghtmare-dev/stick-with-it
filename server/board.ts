@@ -15,16 +15,21 @@ export class Board {
   private store: Store;
   private tapes: Tapes | null;
   readonly league: League;
-  private runs = new Map<string, { user: string; at: number; day: number }>();
+  private runs = new Map<string, { user: string; at: number; day: number; /** Height reached before the run was interrupted. */ base: number }>();
   constructor(store: Store, tapes: Tapes | null = null) { this.store = store; this.tapes = tapes; this.league = new League(store); }
 
   /** Opens a run; `day` is 0 for a free climb. Players live in different time zones, so neighbours of the UTC day are fine. */
-  open(user: string, day: number, now = Date.now()): string {
+  open(user: string, day: number, now = Date.now(), base = 0): string {
     if (day && !(Math.abs(day - utcDay(now)) <= 1)) return '';
     for (const [k, r] of this.runs) if (now - r.at > RUN_TTL || r.user === user) this.runs.delete(k);
     const id = randomBytes(12).toString('hex');
-    this.runs.set(id, { user, at: now, day });
+    this.runs.set(id, { user, at: now, day, base });
     return id;
+  }
+  /** Goes on with an interrupted run. The clock starts anew, so the height it already has is taken from its tape and not on trust. */
+  async reopen(user: string, day: number, tape: string, now = () => Date.now()): Promise<string> {
+    const q = unpack(tape), got = q?.kind === 'c' && q.n === day ? await this.tapes?.check(tape) : null;
+    return this.open(user, day, now(), got?.metres ?? 0);
   }
 
   /** Closes a run once. Returns false for unknown, foreign or impossible results. `done` resolves when the tape of a record is in place. */
@@ -33,7 +38,7 @@ export class Board {
     const r = this.runs.get(run);
     if (!r || r.user !== user) return false;
     this.runs.delete(run);
-    if (now - r.at > RUN_TTL || !Number.isInteger(metres) || metres < 1 || metres > ((now - r.at) / 1000) * MAX_SPEED + HEAD_START) return false;
+    if (now - r.at > RUN_TTL || !Number.isInteger(metres) || metres < 1 || metres > ((now - r.at) / 1000) * MAX_SPEED + HEAD_START + r.base) return false;
     const fell = this.store.score(user, metres, r.day, now), slots = [...(fell.best ? ['c'] : []), ...(fell.day ? ['d' + r.day] : [])];
     if (this.tapes) {
       // The old tape shows another run now.
