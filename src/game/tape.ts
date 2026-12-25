@@ -14,7 +14,7 @@ export const TAPE = 1;
 
 /** One launch: the step it happens at, the angle in 1/65536 of a turn, the power in 1/255. */
 export interface Shot { t: number; a: number; p: number }
-export interface Tape { kind: 'c' | 'l'; /** Day of the daily route (0 for a free climb), or the number of the level. */ n: number; seed: number; /** Steps from start to end. */ end: number; shots: Shot[]; /** A climb where idle powers are swapped, see Climb. Written as kind `f`, so the older `c` tapes stay good. */ fair?: boolean }
+export interface Tape { kind: 'c' | 'l'; /** Day of the daily route (0 for a free climb), or the number of the level. */ n: number; seed: number; /** Steps from start to end. */ end: number; shots: Shot[]; /** Rules of the tower of a climb, 0 if left out, see RULES. Written as the kind, `c`, `f` or `g`, so older tapes stay good. */ rules?: number }
 
 /** What the finger says, on the grid of the tape. The player flies exactly what is recorded. */
 export const toShot = (x: number, y: number, p: number, t: number): Shot => ({ t, a: Math.round((Math.atan2(y, x) / TAU) * 65536) & 65535, p: Math.round(clamp(p, 0, 1) * 255) });
@@ -22,6 +22,8 @@ export const aimOf = (q: Shot) => { const a = (q.a / 65536) * TAU; return { x: d
 export const shoot = (s: Sim, q: Shot) => { const v = aimOf(q); return s.launch(v.x, v.y, v.p); };
 
 const ABC = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+/** Letter of a climb under each of the rules. */
+const KINDS = 'cfg';
 export const MAX_TAPE = 20_000;
 /** Longest run worth keeping: 40 minutes. */
 const MAX_END = 40 * 60 / STEP;
@@ -39,15 +41,15 @@ export function pack(q: Tape): string {
     const v = (b[i] << 16) | ((b[i + 1] ?? 0) << 8) | (b[i + 2] ?? 0), n = Math.min(3, b.length - i);
     for (let k = 0; k <= n; k++) out += ABC[(v >> (18 - k * 6)) & 63];
   }
-  return [TAPE, q.fair ? 'f' : q.kind, q.n.toString(36), q.seed.toString(36), q.end.toString(36), out].join('.');
+  return [TAPE, q.kind === 'c' ? KINDS[q.rules ?? 0] : 'l', q.n.toString(36), q.seed.toString(36), q.end.toString(36), out].join('.');
 }
 
 /** Returns null for anything that is not a tape of this version. `own`: a run kept on this phone may be of any length. */
 export function unpack(s: unknown, own = false): Tape | null {
   if (typeof s !== 'string' || (!own && s.length > MAX_TAPE)) return null;
-  const m = /^(\d+)\.([clf])\.([0-9a-z]{1,6})\.([0-9a-z]{1,7})\.([0-9a-z]{1,5})\.([\w-]*)$/.exec(s);
+  const m = /^(\d+)\.([clfg])\.([0-9a-z]{1,6})\.([0-9a-z]{1,7})\.([0-9a-z]{1,5})\.([\w-]*)$/.exec(s);
   if (!m || +m[1] !== TAPE) return null;
-  const q: Tape = { ...(m[2] === 'f' ? { fair: true } : {}), kind: m[2] === 'l' ? 'l' : 'c', n: parseInt(m[3], 36), seed: parseInt(m[4], 36), end: parseInt(m[5], 36), shots: [] }, b: number[] = [];
+  const q: Tape = { ...(m[2] === 'l' ? { kind: 'l' } : { kind: 'c', rules: KINDS.indexOf(m[2]) }), n: parseInt(m[3], 36), seed: parseInt(m[4], 36), end: parseInt(m[5], 36), shots: [] }, b: number[] = [];
   if ((!own && q.end > MAX_END) || (q.kind === 'l' && q.n >= LEVELS.length)) return null;
   for (let i = 0; i < m[6].length; i += 4) {
     let v = 0; const n = Math.min(4, m[6].length - i);
@@ -66,7 +68,7 @@ export function unpack(s: unknown, own = false): Tape | null {
 }
 
 /** The tower of a tape under the rules it was climbed by. */
-export const climbOf = (q: Tape) => new Climb(q.n, q.seed, undefined, undefined, !!q.fair);
+export const climbOf = (q: Tape) => new Climb(q.n, q.seed, undefined, undefined, q.rules ?? 0);
 
 /** A level at the moment the player takes over. */
 export function openLevel(i: number) {

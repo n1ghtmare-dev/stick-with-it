@@ -17,10 +17,10 @@ Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
 const S = await import('../src/game/store.ts');
 
 /** Plays carelessly; `cut` interrupts the run at that step, packs it and goes on in a new world. */
-function play(day: number, seed: number, dice: number, cut = -1, after = false, fair = true) {
-  let c = new Climb(day, seed, undefined, undefined, fair), shots: Shot[] = [], wait = 40, tick = 0;
+function play(day: number, seed: number, dice: number, cut = -1, after = false, rules = 2) {
+  let c = new Climb(day, seed, undefined, undefined, rules), shots: Shot[] = [], wait = 40, tick = 0;
   const r = rng(dice), swap = () => {
-    const q = unpack(pack({ kind: 'c', n: day, seed, end: tick, shots, fair }), true)!;
+    const q = unpack(pack({ kind: 'c', n: day, seed, end: tick, shots, rules }), true)!;
     c = climbOf(q); rewind(q, c); shots = q.shots;
   };
   for (; !c.sim.dead && tick < 120 * 60; tick++) {
@@ -34,17 +34,17 @@ function play(day: number, seed: number, dice: number, cut = -1, after = false, 
     if (tick === cut && after) swap();
     c.step(); c.sim.events.length = 0;
   }
-  return { c, tick, shots, end: [c.metres, c.sim.gems, c.sim.launches, tick, c.sim.x, c.sim.y, c.lava.y, JSON.stringify(c.powers())], tape: pack({ kind: 'c', n: day, seed, end: tick, shots, fair }) };
+  return { c, tick, shots, end: [c.metres, c.sim.gems, c.sim.launches, tick, c.sim.x, c.sim.y, c.lava.y, JSON.stringify(c.powers())], tape: pack({ kind: 'c', n: day, seed, end: tick, shots, rules }) };
 }
 
 test('an interrupted climb goes on as if nothing had happened', () => {
   let cuts = 0;
   for (let k = 0; k < 16; k++) {
     // Runs left before the rule about idle powers go on without it.
-    const fair = k % 4 < 2, day = k % 2 ? 20810 + k : 0, seed = day ? dailySeed(day) : k * 977 + 5, whole = play(day, seed, k, -1, false, fair);
+    const rules = 2 - (k % 3), day = k % 2 ? 20810 + k : 0, seed = day ? dailySeed(day) : k * 977 + 5, whole = play(day, seed, k, -1, false, rules);
     // In the middle, in flight, and in the very step of a launch: before the world has moved.
     const at = [1, whole.tick >> 1, whole.tick - 2, ...whole.shots.slice(0, 6).map((q) => q.t)];
-    for (const cut of at) for (const after of [false, true]) { assert.deepEqual(play(day, seed, k, cut, after, fair).end, whole.end, `run ${k}, step ${cut}, ${after}`); cuts++; }
+    for (const cut of at) for (const after of [false, true]) { assert.deepEqual(play(day, seed, k, cut, after, rules).end, whole.end, `run ${k}, step ${cut}, ${after}`); cuts++; }
   }
   assert.ok(cuts > 200, String(cuts));
 });

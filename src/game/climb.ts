@@ -5,7 +5,7 @@ import type { Builder } from './builder.ts';
 import { CLIMB_CHUNK } from './plot.ts';
 import { STEP, Sim } from './sim.ts';
 import type { EventType } from './sim.ts';
-import { Lava, POWERS, TWISTS, ZONE, isGold, towerChunk } from './tower.ts';
+import { Lava, POWERS, TWISTS, ZONE, isGold, rulesOf, towerChunk } from './tower.ts';
 import type { PowerId } from './tower.ts';
 import { Streamer } from './worldgen.ts';
 
@@ -18,21 +18,21 @@ export class Climb {
   readonly day: number; readonly seed: number;
   /** Twist of the daily route, -1 for a free climb. */
   readonly twist: number;
-  /** Every choice of two powers is a real one. Runs recorded before that rule are played back without it. */
-  readonly fair: boolean;
+  /** Rules of the tower, see RULES: a recorded run is played back under its own. */
+  readonly rules: number;
   metres = 0; zone = 0; tick = 0;
   private until: Partial<Record<PowerId, number>> = {};
   private rocket: boolean;
 
   /** `day` is 0 for a free climb. */
-  constructor(day: number, seed: number, onMake: (b: Builder) => void = () => {}, onDrop: (b: Builder) => void = () => {}, fair = true) {
+  constructor(day: number, seed: number, onMake: (b: Builder) => void = () => {}, onDrop: (b: Builder) => void = () => {}, rules = rulesOf(day)) {
     const s = this.sim;
-    this.day = day; this.seed = seed; this.fair = fair; this.twist = day ? day % TWISTS.length : -1;
+    this.day = day; this.seed = seed; this.rules = rules; this.twist = day ? day % TWISTS.length : -1;
     s.air = 1;
     if (this.twist === 0) s.gravity = 1080;
     if (this.twist === 3) s.shield = 1;
     this.rocket = this.twist === 2;
-    this.stream = new Streamer(s, (k) => { const c = towerChunk(+k, seed); onMake(c); return c; });
+    this.stream = new Streamer(s, (k) => { const c = towerChunk(+k, seed, rules); onMake(c); return c; });
     this.stream.onDrop = onDrop;
     this.stream.sync(['0', '1']);
     s.spawn(0, -30);
@@ -57,12 +57,12 @@ export class Climb {
     this.metres = Math.max(this.metres, Math.floor((-20 - s.y) / METRE));
     const c = Math.max(0, Math.floor(-s.y / CLIMB_CHUNK)), z = Math.floor(this.metres / ZONE);
     this.stream.sync([c - 1, c, c + 1].filter((i) => i >= 0).map(String));
-    if (this.fair && (s.shield > 1 || this.twist === 1)) this.swap();
+    if (this.rules > 0 && (s.shield > 1 || this.twist === 1)) this.swap();
     if (z > this.zone) { this.zone = z; this.tell('zone'); }
     for (const b of this.stream.chunks) if (b.rest && b.rest === s.at) { b.rest = null; lava.rest(s.y); this.tell('rest'); }
     if (s.launches > 0 && s.boost <= 0) {
       const was = lava.frozen;
-      if (lava.step(STEP, s.y, this.metres, isGold(this.metres, this.seed))) this.tell('erupt');
+      if (lava.step(STEP, s.y, this.metres, isGold(this.metres, this.seed, this.rules))) this.tell('erupt');
       if (was > 0 && lava.frozen <= 0) this.tell('thaw');
     }
     if (s.boost <= 0 && s.y > lava.y - 12) {
@@ -82,13 +82,13 @@ export class Climb {
 
   /** Taking it would change nothing: no room for a third shield, and drops are doubled the whole day already. */
   private idle(k: number) { const { id } = POWERS[k]; return id === 'shield' ? this.sim.shield > 1 : id === 'double' && this.twist === 1; }
-  /** Puts another power in the place of an idle one, never the same as its neighbour. */
+  /** Puts another power in the place of an idle one, never the same as its neighbour. Since rule 2 never a shield: those are counted. */
   private swap() {
     const { picks } = this.sim, n = POWERS.length;
     for (const p of picks) if (p.kind === 'power' && !p.off && this.idle(p.power!)) {
       const pair = picks.find((q) => q !== p && q.kind === 'power' && q.y === p.y)?.power;
       let k = (p.power! + 1 + (Math.round(-p.y) % (n - 1))) % n;
-      while (k === pair || this.idle(k)) k = (k + 1) % n;
+      while (k === pair || this.idle(k) || (this.rules > 1 && POWERS[k].id === 'shield')) k = (k + 1) % n;
       p.power = k;
     }
   }

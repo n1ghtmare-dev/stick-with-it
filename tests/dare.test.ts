@@ -35,7 +35,7 @@ function play(day: number, seed: number, dice: number) {
     if (shoot(s, q)) shots.push(q);
     wait = s.at || s.cannon ? 30 + r() * 90 : 20 + r() * 30;
   }
-  return { dead: s.dead, m: c.metres, end: c.tick, tape: pack({ kind: 'c', n: day, seed, end: c.tick, shots, fair: c.fair }) };
+  return { dead: s.dead, m: c.metres, end: c.tick, tape: pack({ kind: 'c', n: day, seed, end: c.tick, shots, rules: c.rules }) };
 }
 /** Different finished runs, all in one tower, the shortest first: every one of them is played again by the server. */
 const RUNS = Array.from({ length: 60 }, (_, i) => play(0, 777, i + 1)).filter((q) => q.dead && q.m > 0).sort((a, b) => a.end - b.end), RUN = RUNS[0];

@@ -30,6 +30,15 @@ export const TWISTS: { ru: string; en: string }[] = [
   { ru: 'лунные прыжки', en: 'moon jumps' }, { ru: 'капли ×2', en: 'drops ×2' }, { ru: 'взлёт на старте', en: 'a rocket start' }, { ru: 'щит на старте', en: 'a shield to start with' },
 ];
 
+/**
+ * Rules of the tower. A run is played back under the ones it was climbed by.
+ * 0: the first tower. 1: idle powers are swapped, see Climb. 2: a look never comes back soon, shields are half as frequent.
+ */
+export const RULES = 2;
+/** The daily route changes its rules overnight, never in the middle of a day: everybody climbs the same tower. */
+const SINCE = 20813;
+export const rulesOf = (day: number) => (day && day < SINCE ? 1 : RULES);
+
 /* ───────────── zones ───────────── */
 
 interface Zone { ru: string; en: string; biome: number; make(p: Plot, hard: number): void }
@@ -167,10 +176,28 @@ const GOLD: Zone = { ru: 'Золото!', en: 'Gold Rush!', biome: 0, make(p) {
 } };
 
 const START = ZONES[0];
-/** Order of zones: every kind once in random order, then all of them again in another one. */
-function kind(k: number, seed: number): Zone {
+const golden = (k: number, seed: number) => k > 2 && hash2(k, seed, 5) % 6 === 0 && hash2(k - 1, seed, 5) % 6 !== 0;
+/** Looks a zone may wear, by its place in ZONES: ice stays ice and mushrooms grow in the jungle, but ledges are at home anywhere. */
+const WEAR = [[0, 1], [1], [2], [3], [4], [3, 0], [2, 4], [0, 4], [0, 1, 2], [1, 0], [4, 3]];
+const line: { seed: number; ids: number[]; zones: Zone[] } = { seed: -1, ids: [], zones: [] };
+/** All five looks in the first five zones, later never one of the last three; of the zones that fit comes one not seen the longest. */
+function ordered(k: number, seed: number): Zone {
+  if (line.seed !== seed) { line.seed = seed; line.ids = [0]; line.zones = [START]; }
+  const { ids, zones } = line;
+  while (zones.length <= k) {
+    const i = zones.length, last = zones.slice(i < 5 ? 0 : -3).map((z) => z.biome), free = WEAR.map((w) => w.filter((b) => !last.includes(b)));
+    const age = ZONES.map((_, q) => (free[q].length ? ids.lastIndexOf(q) : i)), old = Math.min(...age), pick = ZONES.map((_, q) => q).filter((q) => age[q] === old);
+    const id = pick[hash2(i, seed, 9) % pick.length], biome = free[id][hash2(i, seed, 13) % free[id].length], gold = golden(i, seed);
+    // Gold comes in the look that is due, so it repeats nothing either.
+    ids.push(gold ? -1 : id); zones.push({ ...(gold ? GOLD : ZONES[id]), biome });
+  }
+  return zones[k];
+}
+/** Order of zones. Before rule 2: every kind once in random order, then all of them again in another one. */
+function kind(k: number, seed: number, rules: number): Zone {
   if (k <= 0) return START;
-  if (k > 2 && hash2(k, seed, 5) % 6 === 0 && hash2(k - 1, seed, 5) % 6 !== 0) return GOLD;
+  if (rules > 1) return ordered(k, seed);
+  if (golden(k, seed)) return GOLD;
   const n = ZONES.length, round = (q: number) => {
     const r = rng(hash2(q, seed, 9)), a = ZONES.map((_, i) => i);
     for (let i = n - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
@@ -180,8 +207,15 @@ function kind(k: number, seed: number): Zone {
   if (a[0] === was) [a[0], a[1]] = [a[1], a[0]];
   return ZONES[a[(k - 1) % n]];
 }
-export const zoneAt = (metres: number, seed: number): { ru: string; en: string } => kind(Math.floor(metres / ZONE), seed);
-export const isGold = (metres: number, seed: number) => zoneAt(metres, seed) === GOLD;
+export const zoneAt = (metres: number, seed: number, rules = RULES): { ru: string; en: string } => kind(Math.floor(metres / ZONE), seed, rules);
+export const isGold = (metres: number, seed: number, rules = RULES) => zoneAt(metres, seed, rules).ru === GOLD.ru;
+
+/** Two powers of a resting place. One place in six has a shield, and at least two without it lie between. */
+function offer(k: number, seed: number, r: () => number): [number, number] {
+  const n = POWERS.length - 1, a = Math.floor(r() * n), b = (a + 1 + Math.floor(r() * (n - 1))) % n, at = k - 1;
+  if (at % 6 !== hash2(Math.floor(at / 6), seed, 21) % 4) return [a + 1, b + 1];
+  return r() < 0.5 ? [0, a + 1] : [a + 1, 0];
+}
 
 /** Danger breathes instead of only growing: after a hard zone comes an easier one. */
 export function hardness(chunk: number) {
@@ -189,8 +223,8 @@ export function hardness(chunk: number) {
   return clamp(k / 11 + [-0.12, 0.02, 0.14][k % 3] + (chunk & 1) * 0.08, 0, 1);
 }
 
-export function towerChunk(i: number, seed: number): Builder {
-  const z = kind(i >> 1, seed), p = new Plot(i, z.biome, hash2(i, seed, 77)), b = p.b;
+export function towerChunk(i: number, seed: number, rules = RULES): Builder {
+  const z = kind(i >> 1, seed, rules), p = new Plot(i, z.biome, hash2(i, seed, 77)), b = p.b;
   if (i === 0) {
     b.isle(0, 110, 520, 220); b.label(0, -330, 'Выше!', 'Climb!', 96);
     p.y = -240;
@@ -198,7 +232,9 @@ export function towerChunk(i: number, seed: number): Builder {
     // The resting place: wide enough to breathe, two powers above it and room to pass on both sides.
     const y = p.low - 110, o = p.fit(y, (v) => b.isle(0, v, 330, 100), 1);
     if (o) b.rest = o;
-    const a = Math.floor(p.r() * POWERS.length), c = (a + 1 + Math.floor(p.r() * (POWERS.length - 1))) % POWERS.length;
+    const n = POWERS.length;
+    let a: number, c: number;
+    if (rules > 1) [a, c] = offer(i >> 1, seed, p.r); else { a = Math.floor(p.r() * n); c = (a + 1 + Math.floor(p.r() * (n - 1))) % n; }
     b.power(-125, y - 180, a); b.power(125, y - 180, c);
     b.label(0, y - 300, z.ru, z.en, 66);
     p.claim(-200, y - 335, 200, y - 50);
