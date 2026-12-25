@@ -187,7 +187,7 @@ async function handle(q: IncomingMessage, r: ServerResponse) {
     if (!p) return json(r, 403);
     const id = String(p.id), m = await body(q, 24_000) as { day?: number; id?: string; m?: number; t?: string }, day = Math.floor(Number(m?.day) || 0);
     store.touch(id, cleanName(p.first_name), p.language_code ?? 'en', sourceOf(p.start), rooms.inviter(p.start));
-    if (path === '/run') { const run = board.open(id, day); return run ? json(r, 200, { id: run }) : json(r, 400); }
+    if (path === '/run') { const run = typeof m?.t === 'string' ? await board.reopen(id, day, m.t) : board.open(id, day); return run ? json(r, 200, { id: run }) : json(r, 400); }
     if (!board.submit(id, String(m?.id), Number(m?.m), Date.now(), typeof m?.t === 'string' ? m.t : '')) return json(r, 400);
     return json(r, 200, board.view(day ? 'day' : 'climb', day, id, false));
   }
