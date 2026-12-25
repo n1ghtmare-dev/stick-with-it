@@ -710,3 +710,7 @@ h3.row small { color: var(--dim); font-size: 14px; }
 @media (max-height: 700px) and (orientation: portrait) { .panel.dared { gap: 12px; padding: 16px 20px 18px; } .panel.dared .huge { font-size: 54px; } .panel.dared .btn.big { min-height: 60px; } }
 @media (orientation: landscape) and (max-height: 560px) { .panel.dared { gap: 7px; padding: 11px 20px 14px; } .panel.dared > :is(.aim, .note) { grid-column: 1 / -1; } }
 .lead { display: flex; align-items: center; justify-content: center; gap: 12px; min-width: 0; } .lead h2 { margin: 0; }
+
+/* ── icon on the home screen ── */
+.shelf { display: flex; justify-content: center; align-items: center; gap: 14px; } .shelf img { height: 84px; } .shelf .app { width: 84px; border-radius: 20px; box-shadow: 0 5px 0 #0c2830; } .shelf svg { width: 30px; height: 30px; color: var(--gold); }
+@media (orientation: landscape) and (max-height: 560px) { .shelf img { height: 60px; } .shelf .app { width: 60px; border-radius: 15px; } }

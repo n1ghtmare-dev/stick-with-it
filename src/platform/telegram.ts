@@ -2,7 +2,7 @@
 import { within } from '../core/net.ts';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-declare global { interface Window { Telegram?: { WebApp?: any } } }
+declare global { interface Window { Telegram?: { WebApp?: any; WebView?: any } } }
 
 export const BOT = 'stickswithit_bot';
 const inside = /tgWebApp/.test(location.hash + location.search);
@@ -108,6 +108,26 @@ export function askToWrite() {
     app.requestWriteAccess();
   } catch { /* storage or method unavailable */ }
 }
+
+/** Icon on the home screen: 'added', 'missed', 'unknown' (iPhones never tell) or '' where there is no such thing. */
+export const homeStatus = (): Promise<string> => new Promise((ok) => {
+  if (!app?.isVersionAtLeast?.('8.0') || !/android|ios/.test(app.platform)) { ok(''); return; }
+  setTimeout(() => ok(''), 2500);
+  try { app.checkHomeScreenStatus((s: string) => ok(s === 'unsupported' ? '' : s)); } catch { ok(''); }
+});
+/** Asks the phone for the icon. `done` comes only from phones that can tell, `fail` from those that cannot place icons. */
+let homeDone = () => {}, homeFail = () => {};
+export function addHome(done: () => void, fail: () => void) {
+  if (!addHome.bound) {
+    addHome.bound = true;
+    app.onEvent('homeScreenAdded', () => homeDone());
+    // The kit has no event of its own for a refusal.
+    window.Telegram?.WebView?.onEvent?.('home_screen_failed', () => homeFail());
+  }
+  homeDone = done; homeFail = fail;
+  try { app.addToHomeScreen(); } catch { fail(); }
+}
+addHome.bound = false;
 
 /** Personal code: every link shared from the game brings its owner a present for the friend. */
 let ref = '';
