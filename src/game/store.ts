@@ -1,6 +1,6 @@
 /** Player progress: localStorage first, mirrored to Telegram CloudStorage and merged between devices. */
 import { cloudLoad, cloudSave } from '../platform/telegram.ts';
-import { BOXES, HUNTED, JAR, LEAGUE, RANK_GIFTS, REF, WEEK, jarPay, keyOf, roll } from './goods.ts';
+import { BOXES, HOME_BOX, HUNTED, JAR, LEAGUE, RANK_GIFTS, REF, WEEK, jarPay, keyOf, roll } from './goods.ts';
 import type { Loot, Shelf } from './goods.ts';
 import { LEVELS, PER_WORLD } from './levels.ts';
 import { PARS } from './pars.ts';
@@ -31,13 +31,15 @@ export interface Save {
   duelBox: number;
   /** Has launched in mid-air at least once: the lesson is over. */
   air: boolean;
+  /** Icon on the home screen: 0 not offered yet, 1 offered, 2 the player went to add it. */
+  home: 0 | 1 | 2;
 }
 const KEY = 'stick-with-it';
 const fresh = (): Save => ({
   v: 1, ts: 0, lv: [], drops: 0, own: ['drop', ''], skin: 'drop', hat: '',
   set: { snd: true, mus: true, vib: true, inv: false, ghost: true, lang: '' }, climb: 0, daily: [0, 0],
   free: { x: 0, y: 0, cr: [] }, ach: [], gift: [0, 0], stat: { launch: 0, deaths: 0, gems: 0 },
-  trail: '', emo: '', box: [0, 0, 0], dry: 0, got: [], deal: [0, []], cups: 0, peak: 0, luck: 0, hunt: '', jar: [0, 0], duelBox: 0, air: false,
+  trail: '', emo: '', box: [0, 0, 0], dry: 0, got: [], deal: [0, []], cups: 0, peak: 0, luck: 0, hunt: '', jar: [0, 0], duelBox: 0, air: false, home: 0,
 });
 
 /** Fills in whatever an older version of the game has not saved yet, settings included. */
@@ -56,7 +58,7 @@ export function merge(a: Save, b: Save): Save {
   }
   const uni = (x: string[], y: string[]) => [...new Set([...x, ...y])], own = uni(n.own, o.own);
   return {
-    ...n, lv, own, hunt: own.includes(n.hunt) ? '' : n.hunt, ach: uni(n.ach, o.ach), got: uni(n.got, o.got), peak: Math.max(n.peak, o.peak), air: n.air || o.air, climb: Math.max(n.climb, o.climb),
+    ...n, lv, own, hunt: own.includes(n.hunt) ? '' : n.hunt, ach: uni(n.ach, o.ach), got: uni(n.got, o.got), peak: Math.max(n.peak, o.peak), air: n.air || o.air, home: n.home > o.home ? n.home : o.home, climb: Math.max(n.climb, o.climb),
     daily: n.daily[0] === o.daily[0] ? [n.daily[0], Math.max(n.daily[1], o.daily[1])] : n.daily[0] > o.daily[0] ? n.daily : o.daily,
     gift: n.gift[0] >= o.gift[0] ? n.gift : o.gift, free: { ...n.free, cr: uni(n.free.cr, o.free.cr) },
     stat: { launch: Math.max(n.stat.launch, o.stat.launch), deaths: Math.max(n.stat.deaths, o.stat.deaths), gems: Math.max(n.stat.gems, o.stat.gems), duel: Math.max(n.stat.duel ?? 0, o.stat.duel ?? 0) },
@@ -64,18 +66,24 @@ export function merge(a: Save, b: Save): Save {
 }
 
 export let save: Save = fresh();
+const SEEN = 'stick-seen';
+/** The game has been opened before this launch: this is at least the second visit. */
+export let returning = false;
 let cloudTimer = 0, frozen = false;
 
 export async function loadSave() {
   try { save = parse(localStorage.getItem(KEY)) ?? save; } catch { /* storage blocked */ }
   const c = parse(await cloudLoad());
   if (c) save = merge(save, c);
+  returning = save.ts > 0;
+  // Whoever left before anything was worth saving has been here too.
+  try { returning ||= !!localStorage.getItem(SEEN); localStorage.setItem(SEEN, '1'); } catch { /* storage blocked */ }
 }
 /** Clears the device; later saves of this session are ignored. */
 export function wipe() {
   frozen = true;
   clearTimeout(cloudTimer);
-  try { for (const k of [KEY, HELD, 'stick-guest', 'stick-write']) localStorage.removeItem(k); sessionStorage.clear(); } catch { /* storage blocked */ }
+  try { for (const k of [KEY, HELD, SEEN, 'stick-guest', 'stick-write']) localStorage.removeItem(k); sessionStorage.clear(); } catch { /* storage blocked */ }
 }
 export function persist() {
   if (frozen) return;
@@ -231,7 +239,7 @@ export function progressGifts(): Present[] {
   return got;
 }
 /** A present for friends that waits until the player comes and takes it. */
-export interface Claim extends Present { id: string; kind: 'friend' | 'step' | 'welcome' | 'league'; name: string; look: Look }
+export interface Claim extends Present { id: string; kind: 'friend' | 'step' | 'welcome' | 'league' | 'home'; name: string; look: Look }
 const PLAIN: Look = ['drop', '', ''];
 /** Everything not taken yet: for coming by a friend's link, for each friend who plays, for several friends. */
 export function refClaims(r: Refs): Claim[] {
@@ -243,6 +251,15 @@ export function refClaims(r: Refs): Claim[] {
 }
 /** Prizes of the weekly league not taken yet. */
 export const leagueClaims = (won: Won[]): Claim[] => won.filter((q) => LEAGUE[q.n - 1] && !save.got.includes('lg' + q.w)).map((q) => ({ id: 'lg' + q.w, kind: 'league', name: '', look: PLAIN, ru: `${q.n} место в лиге недели`, en: `${['1st', '2nd', '3rd'][q.n - 1]} place in the weekly league`, ...LEAGUE[q.n - 1] }));
+/** The chest for the icon on the home screen. */
+export const HOME: Claim = { id: 'home', kind: 'home', name: '', look: PLAIN, ru: 'Игра на главном экране', en: 'The game is on the home screen', drops: 0, box: HOME_BOX };
+/** What to do about the icon now: give the chest, offer the icon (once, from the second visit on) or nothing. `status` is the answer of the phone, see homeStatus. */
+export function homeStep(s: Save, status: string, again: boolean): 'gift' | 'offer' | '' {
+  if (s.got.includes(HOME.id)) return '';
+  if (status === 'added' || (status === 'unknown' && s.home === 2)) return 'gift';
+  return again && !s.home && status ? 'offer' : '';
+}
+export function setHome(n: 1 | 2) { if (save.home < n) { save.home = n; persist(); } }
 /** Hands the present over. Saved before any animation, so closing the game loses nothing. */
 export function takeClaim(c: Claim): boolean {
   const ok = !!once(c.id, c);

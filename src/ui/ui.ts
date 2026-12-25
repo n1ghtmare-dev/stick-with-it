@@ -14,13 +14,13 @@ import { TIERS, heightOf, rankName, rankOf } from '../net/rank.ts';
 import { BOXES, HATS, HUNTED, JAR, LEAGUE, LUCK, PITY, PRICES, RANK_GIFTS, RARITY, REF, SKINS, TRAILS, WARES, WEEK, chancesOf, dealsOf, keyOf } from '../game/goods.ts';
 import type { From, Shelf, Ware } from '../game/goods.ts';
 import { LEVELS, PER_WORLD, WORLDS } from '../game/levels.ts';
-import { ACHS, airLesson, boxes, buyBox, checkAchievements, earn, finishLevel, giftReady, heldRun, holdRun, jarOf, leagueClaims, openBox, owns, parOf, persist, progress, progressGifts, rankGifts, refClaims, refCount, save, setHunt, starsOf, streakDay, takeClaim, takeGift, today, totalStars, unlocked, wipe } from '../game/store.ts';
+import { ACHS, HOME, airLesson, boxes, buyBox, checkAchievements, earn, finishLevel, giftReady, heldRun, holdRun, homeStep, jarOf, leagueClaims, openBox, owns, parOf, persist, progress, progressGifts, rankGifts, refClaims, refCount, returning, save, setHome, setHunt, starsOf, streakDay, takeClaim, takeGift, today, totalStars, unlocked, wipe } from '../game/store.ts';
 import type { Ach, Claim, Held, Present } from '../game/store.ts';
 import { postStory } from '../platform/story.ts';
 import type { Card } from '../platform/story.ts';
 import { unpack } from '../game/tape.ts';
 import type { Tape } from '../game/tape.ts';
-import { appLink, askToWrite, canStory, closeApp, forgetMe, guardClose, openPage, haptic, inTelegram, initData, reportVisit, setBack, setHaptics, setRef, share, userLang } from '../platform/telegram.ts';
+import { addHome, appLink, askToWrite, canStory, closeApp, forgetMe, guardClose, openPage, haptic, homeStatus, inTelegram, initData, reportVisit, setBack, setHaptics, setRef, share, userLang } from '../platform/telegram.ts';
 import { BIOMES } from '../render/atlas.ts';
 import { badge } from './badge.ts';
 import { CallCard } from './call.ts';
@@ -98,7 +98,7 @@ export class UI {
   private friends: Friend[] | null = null;
   private room: { code: string; you: number; players: Player[]; live: boolean; round: number; over: boolean; rnd?: boolean; fr?: boolean } | null = null;
   private score: [number, number] = [0, 0];
-  private view: 'menu' | 'crew' | 'week' | 'who' | 'lobby' | 'seek' | 'wait' | 'play' | 'end' | 'done' | '' = '';
+  private view: 'menu' | 'crew' | 'week' | 'who' | 'lobby' | 'seek' | 'wait' | 'play' | 'end' | 'done' | 'home' | '' = '';
   /** What the server knows about the player. */
   private me = { tg: false, bell: false, refs: { code: '', by: '', list: [] } as Refs, won: [] as Won[] };
   private asks: Ask[] = [];
@@ -146,6 +146,7 @@ export class UI {
     });
     document.addEventListener('visibilitychange', () => {
       sound.suspend(document.hidden);
+      if (!document.hidden && this.view === 'home') void this.homed();
       this.link.send({ t: 'away', on: document.hidden });
       if (document.hidden) reportVisit(progress());
       if (document.hidden && this.g.mode !== 'menu' && this.g.mode !== 'duel' && !this.g.watching && !this.g.paused && !this.g.sim.won && !this.g.sim.dead) this.pause();
@@ -270,6 +271,40 @@ export class UI {
     }, null);
     this.view = 'menu';
     this.pocket(); this.radar(); this.presents(progressGifts());
+    void this.icon();
+  }
+
+  /* ───────────── icon on the home screen ───────────── */
+
+  /** Offers the icon once, from the second visit on, and hands over the chest when the icon came while nobody was looking. */
+  private async icon() {
+    if (save.got.includes(HOME.id)) return;
+    const step = homeStep(save, await homeStatus(), returning);
+    if (step === 'gift' && takeClaim(HOME)) this.presents([HOME]);
+    // The player may be somewhere else by now: the offer waits for the next menu.
+    if (step === 'offer' && !save.home && this.view === 'menu' && !this.card.open && !this.calls.length) { setHome(1); this.homeCard(); }
+  }
+  /** `asked`: the phone has been asked for the icon already. */
+  private homeCard(asked = false) {
+    const back = () => this.menu(false);
+    this.show(`<div class="panel"><div class="shelf"><img class="app" src="./icon.png" alt="">${I.next}${pic(BOXES[HOME.box].art)}</div>
+      <h2>${asked ? this.t('Иконка на месте?', 'Is the icon there?') : this.t('Сундук за иконку', 'A chest for an icon')}</h2>
+      <p>${asked ? this.t('Тогда забирай сундук!', 'Then take your chest!') : this.t('Добавь игру на главный экран и получи редкий сундук. Играть можно будет в одно касание.', 'Add the game to your home screen and get a rare chest. Then it opens with one tap.')}</p>
+      <button class="btn blue" data-a="${asked ? 'take' : 'add'}">${asked ? `${I.box}${this.t('Забрать сундук', 'Take the chest')}` : this.t('Добавить на экран', 'Add to screen')}</button>
+      <button class="btn teal" data-a="${asked ? 'add' : 'back'}">${asked ? this.t('Добавить ещё раз', 'Add again') : this.t('Не сейчас', 'Not now')}</button></div>`, 'shade center', {
+      back, take: () => void this.homed(true), add: () => {
+        setHome(2); this.homeCard(true);
+        addHome(() => { if (this.view === 'home') this.collect(HOME, back); else void this.icon(); }, () => { if (this.view === 'home') { back(); this.toast(this.t('Этот телефон не умеет добавлять иконки', 'This phone cannot add icons')); } });
+      },
+    }, back);
+    this.view = 'home';
+  }
+  /** Back from the phone's own window, or the player says the icon is there. An iPhone cannot confirm it, so there the word of the player is enough. */
+  private async homed(told = false) {
+    const status = await homeStatus();
+    if (this.view !== 'home' || save.home !== 2) return;
+    if (status === 'added' || (told && status === 'unknown')) this.collect(HOME, () => this.menu(false));
+    else if (told) { this.homeCard(); sound.play('deny'); this.toast(this.t('Иконки пока нет на экране', 'The icon is not there yet')); }
   }
   private nextLevel() { let i = 0; while (i < LEVELS.length - 1 && save.lv[i]) i++; return i; }
 
@@ -524,15 +559,15 @@ export class UI {
   }
   /** The player takes a present: the friend brings it in person. */
   private collect(c: Claim, back: () => void) {
-    const had = save.drops, cup = c.kind === 'league', solo = cup || c.kind === 'step', home = cup ? back : () => this.crew(back), fresh = !!c.key && !save.own.includes(c.key), [shelf, id] = (c.key ?? ':').split(':') as [Shelf, string];
+    const had = save.drops, cup = c.kind === 'league', icon = c.kind === 'home', solo = cup || icon || c.kind === 'step', home = cup || icon ? back : () => this.crew(back), fresh = !!c.key && !save.own.includes(c.key), [shelf, id] = (c.key ?? ':').split(':') as [Shelf, string];
     if (!takeClaim(c)) { home(); return; }
-    if (cup) this.prizes = Math.max(0, this.prizes - 1); else this.gifts = Math.max(0, this.gifts - 1);
+    if (cup) this.prizes = Math.max(0, this.prizes - 1); else if (!icon) this.gifts = Math.max(0, this.gifts - 1);
     // A second win brings no second laurels, so the chest takes their place.
     const thing = fresh ? `<div class="card">${this.picture(shelf, id)}</div>` : `<img src="${art(BOXES[c.box].art)}" alt="">`;
     this.show(giftHtml({ mine: this.portrait(save.skin, save.hat, 'happy'), his: solo ? '' : this.portrait(c.look[0], c.look[1], 'happy'), wallet: `<span class="chip">${GEM}<b>${had}</b></span>`, drops: c.drops, had, prize: thing }), 'dark', { ok: home }, home);
     const root = this.screen.querySelector<HTMLElement>('.gift')!;
     root.querySelector('h2 small')!.textContent = solo ? this.t(c.ru, c.en) : c.name;
-    root.querySelector('h2 b')!.textContent = cup ? this.t('Приз твой!', 'The prize is yours!') : c.kind === 'step' ? this.nameOf(c.key!) : c.kind === 'welcome' ? this.t('дарит тебе подарок!', 'has a present for you!') : this.t('теперь в игре!', 'is in the game!');
+    root.querySelector('h2 b')!.textContent = cup ? this.t('Приз твой!', 'The prize is yours!') : icon ? this.t('Сундук твой!', 'The chest is yours!') : c.kind === 'step' ? this.nameOf(c.key!) : c.kind === 'welcome' ? this.t('дарит тебе подарок!', 'has a present for you!') : this.t('теперь в игре!', 'is in the game!');
     this.vault = new GiftShow(root, this.party, { mine: '', his: solo ? '' : '1', wallet: '', drops: c.drops, had, prize: '' }, () => {
       this.actions.set('open', () => this.unpack(c.box, home));
       this.actions.set('wear', () => { this.wear(shelf, id); this.shop(shelf, id); });

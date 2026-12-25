@@ -163,6 +163,8 @@ export function dealsOf(day: number, own: string[]): { ware: Ware; price: number
 /** Chest for each day of a streak. */
 export const WEEK = [0, 0, 1, 0, 0, 1, 2];
 export const REF = { drops: 200, box: 1, /** Friends needed for a special thing. */ steps: [{ n: 3, key: 'hat:hearts' }, { n: 7, key: 'skin:neon' }], welcome: 150 };
+/** Chest for the icon of the game on the home screen. */
+export const HOME_BOX = 1;
 /** Prizes of the weekly league: first, second and third place. */
 export const LEAGUE: { drops: number; box: number; key: string }[] = [{ drops: 1000, box: 2, key: 'hat:laurel1' }, { drops: 600, box: 2, key: 'hat:laurel2' }, { drops: 300, box: 1, key: 'hat:laurel3' }];
 /** Reward for reaching a tier for the first time. */
