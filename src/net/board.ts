@@ -15,8 +15,8 @@ export const loadBoard = (kind: BoardKind, day: number, friends: boolean) => cal
 
 export const loadProfile = (k: string) => call<Profile>(`/profile?k=${k}`);
 
-/** Opened when the climb starts, so the server knows how long it took. */
-export const openRun = (day: number): Promise<string> => (initData() ? call<{ id: string }>('/run', { day }).then((r) => r?.id ?? '') : Promise.resolve(''));
+/** Opened when the climb starts, so the server knows how long it took. A climb that goes on brings its tape: the server counts the height it has reached before. */
+export const openRun = (day: number, tape = ''): Promise<string> => (initData() ? call<{ id: string }>('/run', { day, t: tape || undefined }).then((r) => r?.id ?? '') : Promise.resolve(''));
 
 /** Sends the result; resolves with the new standing. */
 export async function closeRun(run: Promise<string>, m: number, day: number, tape: string): Promise<BoardView | null> {

@@ -75,7 +75,7 @@ export async function loadSave() {
 export function wipe() {
   frozen = true;
   clearTimeout(cloudTimer);
-  try { for (const k of [KEY, 'stick-guest', 'stick-write']) localStorage.removeItem(k); sessionStorage.clear(); } catch { /* storage blocked */ }
+  try { for (const k of [KEY, HELD, 'stick-guest', 'stick-write']) localStorage.removeItem(k); sessionStorage.clear(); } catch { /* storage blocked */ }
 }
 export function persist() {
   if (frozen) return;
@@ -84,6 +84,22 @@ export function persist() {
   try { localStorage.setItem(KEY, s); } catch { /* storage blocked */ }
   clearTimeout(cloudTimer);
   cloudTimer = window.setTimeout(() => cloudSave(s), 1500);
+}
+
+/** A climb that has been left: goes on from the same place later. Lives on this phone only. */
+export interface Held { /** The run so far. */ t: string; m: number; gems: number; /** Day of the daily route, 0 for a free climb. */ day: number; /** The blob has popped, only the result has not been counted yet. */ over?: boolean }
+const HELD = 'stick-runs';
+function heldAll(): Partial<Record<'c' | 'd', Held>> {
+  try {
+    const d = JSON.parse(localStorage.getItem(HELD) ?? '{}'), ok = (h: Held | undefined) => (h && typeof h.t === 'string' && [h.m, h.gems, h.day].every((n) => Number.isInteger(n) && n >= 0) ? h : undefined);
+    return { c: ok(d?.c), d: ok(d?.d) };
+  } catch { return {}; }
+}
+/** The free climb and the daily route are kept apart. */
+export const heldRun = (daily: boolean): Held | null => heldAll()[daily ? 'd' : 'c'] ?? null;
+export function holdRun(daily: boolean, h: Held | null) {
+  if (frozen) return;
+  try { localStorage.setItem(HELD, JSON.stringify({ ...heldAll(), [daily ? 'd' : 'c']: h ?? undefined })); } catch { /* storage blocked */ }
 }
 
 /** What the owner's statistics know about a player: finished levels as bits, stars, drops, jumps, pops. */

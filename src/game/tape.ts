@@ -42,13 +42,13 @@ export function pack(q: Tape): string {
   return [TAPE, q.fair ? 'f' : q.kind, q.n.toString(36), q.seed.toString(36), q.end.toString(36), out].join('.');
 }
 
-/** Returns null for anything that is not a tape of this version. */
-export function unpack(s: unknown): Tape | null {
-  if (typeof s !== 'string' || s.length > MAX_TAPE) return null;
+/** Returns null for anything that is not a tape of this version. `own`: a run kept on this phone may be of any length. */
+export function unpack(s: unknown, own = false): Tape | null {
+  if (typeof s !== 'string' || (!own && s.length > MAX_TAPE)) return null;
   const m = /^(\d+)\.([clf])\.([0-9a-z]{1,6})\.([0-9a-z]{1,7})\.([0-9a-z]{1,5})\.([\w-]*)$/.exec(s);
   if (!m || +m[1] !== TAPE) return null;
   const q: Tape = { ...(m[2] === 'f' ? { fair: true } : {}), kind: m[2] === 'l' ? 'l' : 'c', n: parseInt(m[3], 36), seed: parseInt(m[4], 36), end: parseInt(m[5], 36), shots: [] }, b: number[] = [];
-  if (q.end > MAX_END || (q.kind === 'l' && q.n >= LEVELS.length)) return null;
+  if ((!own && q.end > MAX_END) || (q.kind === 'l' && q.n >= LEVELS.length)) return null;
   for (let i = 0; i < m[6].length; i += 4) {
     let v = 0; const n = Math.min(4, m[6].length - i);
     for (let k = 0; k < 4; k++) v = (v << 6) | (k < n ? ABC.indexOf(m[6][i + k]) : 0);
@@ -74,6 +74,18 @@ export function openLevel(i: number) {
   for (let t = 0; t < 1.5 && !s.at; t += STEP) s.step();
   s.events.length = 0; s.launches = 0;
   return b;
+}
+
+/** Brings an interrupted climb back to the very step it was left at. The caller has built the same tower. */
+export function rewind(q: Tape, c: Climb) {
+  const s = c.sim;
+  for (let t = 0, i = 0; ; t++) {
+    // A launch of the last step has been made already, though the world has not moved since.
+    while (q.shots[i]?.t === t) shoot(s, q.shots[i++]);
+    if (t < q.end && !s.dead) c.step();
+    s.events.length = 0;
+    if (t >= q.end || s.dead) return;
+  }
 }
 
 export interface Outcome { won: boolean; metres: number; launches: number; gems: number; ticks: number }
