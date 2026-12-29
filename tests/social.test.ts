@@ -4,6 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { Rooms } from '../server/rooms.ts';
+import { BotRound, opponent, roster } from '../server/rivals.ts';
+import { DuelSim } from '../src/game/duel.ts';
+import { Brain } from '../src/game/brain.ts';
+import { HATS, SKINS, TRAILS } from '../src/game/goods.ts';
 import { FriendNotices } from '../server/friend-notices.ts';
 import { Store } from '../server/store.ts';
 import { PROTOCOL } from '../src/net/protocol.ts';
@@ -33,6 +37,88 @@ function setup() {
 async function lose(loser: ReturnType<ReturnType<typeof setup>['client']>) {
   for (const round of [1, 2]) { loser.say({ t: 'dead', m: 5, round, k: 100 }); await wait(420); if (round === 1) await wait(20); }
 }
+
+test('fallback respects cancellation, app visibility, players-only and human priority', t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: Date.now() });
+  const { client, rooms } = setup(), a = client(1, 'A'), b = client(2, 'B');
+  const seek = { t: 'seek', on: true, bots: true } as const;
+  a.say(seek); a.say({ t: 'seek', on: false });
+  t.mock.timers.tick(8000);
+  assert.equal(rooms.size.seek, 0);
+  a.say(seek); a.say({ ...seek, bots: false });
+  t.mock.timers.tick(8000);
+  assert.equal(a.last('room'), undefined);
+  a.say(seek); a.say({ t: 'away', on: true });
+  t.mock.timers.tick(8000);
+  assert.equal(a.last('room'), undefined);
+  b.say(seek); a.say({ t: 'away', on: false });
+  assert.equal(a.last('room')!.players[1].name, 'B');
+  assert.equal(a.last('room')!.code, b.last('room')!.code);
+  assert.equal(rooms.size.seek, 0);
+});
+
+test('automatic duel is server-run, grants no synthetic friends, and cleans up on disconnect', t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: Date.now() });
+  const { client, rooms, store } = setup(), a = client(1, 'A');
+  store.data.users['1'].cups = 7;
+  a.say({ t: 'seek', on: true, bots: true });
+  t.mock.timers.tick(3999);
+  assert.equal(a.last('room'), undefined);
+  t.mock.timers.tick(3001);
+  const p = a.last('room')!.players[1];
+  assert.ok(p.bot && !p.id && !p.tg);
+  assert.deepEqual(rooms.size, { rooms: 1, online: 1, seek: 0 });
+  a.say({ t: 'dead', round: 1, k: 1, m: 99999 });
+  a.say({ t: 'pal' });
+  t.mock.timers.tick(500);
+  assert.ok(a.last('n'));
+  assert.equal(a.last('end'), undefined);
+  assert.equal(a.last('pal'), undefined);
+  assert.deepEqual(Object.keys(store.data.users), ['1']);
+  a.close(); t.mock.timers.tick(100);
+  assert.equal(store.data.users['1'].cups, 3);
+  assert.deepEqual(store.data.users['1'].rivals![p.skin], [0, 1]);
+  assert.deepEqual(rooms.size, { rooms: 0, online: 0, seek: 0 });
+});
+
+test('bot match records, cup floor, peak, idle wins and guest isolation', () => {
+  const { client, store } = setup();
+  client(1, 'A');
+  assert.equal(store.rateBot('guest', 'lime', true, true), null);
+  assert.deepEqual(store.rateBot('1', 'lime', false, true), { cups: 0, diff: 0 });
+  assert.deepEqual(store.rateBot('1', 'lime', true, false), { cups: 0, diff: 0 });
+  assert.deepEqual(store.rateBot('1', 'lime', true, true), { cups: 12, diff: 12 });
+  assert.deepEqual(store.rateBot('1', 'lime', false, true), { cups: 8, diff: -4 });
+  const u = store.data.users['1'];
+  assert.equal(u.peak, 12);
+  assert.deepEqual(u.rivals!.lime, [2, 2]);
+  assert.equal(new Set(roster.map(q => q[2])).size, roster.length);
+  for (const [, , skin, hat, trail] of roster) {
+    assert.ok(SKINS.some(s => s.id === skin) && HATS.some(h => h.id === hat) && TRAILS.some(t => t.id === trail));
+    assert.notEqual(opponent(true, 100, 'bot-' + skin).skin, skin);
+  }
+});
+
+test('a ranked rival and a phone agree on jumps and deaths across styles', () => {
+  const winners = new Set<number>();
+  for (let seed = 1; seed <= 12; seed++) {
+    const phone = new DuelSim(seed, 0, 500), player = new Brain(phone, 0, seed ^ 1234);
+    const bot = new BotRound(seed, 500, roster[seed][5], 0);
+    for (let t = 32; t < 90000; t += 32) {
+      phone.advance(Math.floor(t * 0.12)); player.think(0.032);
+      if (t % 96 === 0) bot.receive(phone.packet(1, 0));
+      const state = bot.advance(t, 1);
+      if (state.packet) phone.receive(state.packet);
+      if (state.winner === null) continue;
+      assert.ok(state.played && phone.f[1].launches > 0);
+      assert.ok(phone.f[1 - state.winner].dead);
+      assert.equal(phone.stats.fixes, 0);
+      winners.add(state.winner);
+      break;
+    }
+  }
+  assert.equal(winners.size, 2);
+});
 
 test('strangers are paired, play for cups and never see each other’s Telegram id', async () => {
   const { client, store } = setup(), a = client(1, 'Аня'), b = client(2, 'Боря');

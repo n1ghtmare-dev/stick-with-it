@@ -1,4 +1,5 @@
-/** The training rival. It sees the same dotted line as a player, looks around for a moment and jumps, sometimes badly. */
+/** The rival sees the same dotted line as a player, looks around for a moment and jumps, sometimes badly. */
+import type { Style } from '../net/protocol.ts';
 import { TAU, clamp, rng } from '../core/math.ts';
 import type { Rng } from '../core/math.ts';
 import { INK_COST, TOWER } from './duel.ts';
@@ -17,28 +18,40 @@ export class Brain {
   /** Height of the last take-off and how many jumps in a row have led nowhere: a stuck bot gets creative. */
   private from = 0; private stale = 0;
 
-  constructor(d: DuelSim, side: number, seed: number) { this.d = d; this.side = side; this.r = rng(seed ^ 0x5eed); }
+  private style?: Style;
+  private skill: number;
+  constructor(d: DuelSim, side: number, seed: number, style?: Style, cups = 0) {
+    this.d = d; this.side = side; this.r = rng(seed ^ 0x5eed);
+    this.style = style; this.skill = style ? clamp(cups / 1000, 0, 1) : 0.6;
+  }
+
+  private play(kind: 0 | 1, x = 0, y = 0, p = 0) {
+    if (this.side === this.d.side) this.d.input(kind, x, y, p);
+    else this.d.inject(kind, x, y, p);
+  }
 
   think(dt: number) {
     const { d } = this, me = d.f[this.side], foe = d.f[1 - this.side];
     if (d.over || me.dead || d.tick < d.go) return;
-    const free = !me.at && !me.cannon, can = !!me.at || (free && me.charge > 0 && me.vy > 60);
+    const free = !me.at && !me.cannon, can = !!me.at || !!me.cannon || (free && me.charge > 0 && me.vy > 60);
     if (!can) { this.was = false; return; }
     if (!this.was) {
       this.was = true; this.reset();
       // Waits for a rival who is behind and hurries after one who is ahead; the goo hurries everybody.
       const lead = me.metres - foe.metres, hot = d.goo() - me.y < 380;
       this.wait = free ? 0.08 + this.r() * 0.2 : clamp(0.5 + lead * 0.05 + this.r() * 0.6, 0.28, 1.7) * (hot ? 0.45 : 1);
+      if (this.style) this.wait *= (1.45 - this.skill * 0.7) * (this.style === 'swift' ? 0.72 : this.style === 'precise' ? 1.18 : 1);
     }
     this.wait -= dt;
     for (let i = 0; i < 8; i++) this.look();
     if (this.wait > 0 || this.step < ANGLES * POWERS.length) return;
-    if (d.ammo(this.side) >= INK_COST && this.r() < 0.35) d.inject(1);
+    if (d.ammo(this.side) >= INK_COST && this.r() < (this.style === 'ink' ? 0.88 : 0.35)) this.play(1);
     const s = this.shot;
     this.was = false;
     if (!s) return;
-    const a = Math.atan2(s[1], s[0]) + (this.r() - 0.5) * 0.13, p = clamp(s[2] * (0.95 + this.r() * 0.1), 0.05, 1);
-    d.inject(0, Math.cos(a), Math.sin(a), p);
+    const error = this.style ? (0.38 - this.skill * 0.3) * (this.style === 'precise' ? 0.65 : 1) : 0.13;
+    const a = Math.atan2(s[1], s[0]) + (this.r() - 0.5) * error, p = clamp(s[2] * (0.95 + this.r() * 0.1), 0.05, 1);
+    this.play(0, Math.cos(a), Math.sin(a), p);
   }
   private reset() {
     const y = this.d.f[this.side].y;
@@ -54,7 +67,7 @@ export class Brain {
     let score = (me.y - y) + this.r() * (60 + this.stale * 260);
     if (Math.abs(x) > TOWER) score -= 400;
     // Never landing within sight is a leap of faith; good only when there is nothing else.
-    if (n >= POINTS) score -= 700;
+    if (n >= POINTS) score -= this.style === 'bold' ? 120 : 700;
     else for (const b of d.sim.bodies) if (!b.off && near(b, x, y, R + 6) && closest(b, x, y) < R + 8) { if (b.kind === 'mushroom') score -= 250; else if (this.sharp(b, x, y)) score -= 5000; }
     for (let i = 0; i < n; i += 2) {
       const X = path[i * 2], Y = path[i * 2 + 1];

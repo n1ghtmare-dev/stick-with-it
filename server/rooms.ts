@@ -5,11 +5,12 @@ import type { ClientMsg, Friend, PackedInput, Player, ServerMsg } from '../src/n
 import { cleanName, sourceOf, verifyInit } from './auth.ts';
 import { newCode } from './store.ts';
 import type { Store } from './store.ts';
+import { BotRound, opponent } from './rivals.ts';
 
 export interface Conn { send(m: ServerMsg): void; close(): void }
-interface Client { conn: Conn; id: string; name: string; tg: boolean; skin: string; hat: string; trail: string; room: Room | null; /** Last rival, may be offered friendship. */ last?: string; /** The app is minimised: time does not count. */ away?: boolean; /** Offers of friendship made in this visit. */ offers?: number }
+interface Client { conn: Conn; id: string; name: string; tg: boolean; skin: string; hat: string; trail: string; room: Room | null; /** Last rival, may be offered friendship. */ last?: string; /** The app is minimised: time does not count. */ away?: boolean; /** Offers of friendship made in this visit. */ offers?: number; ru: boolean }
 interface Seat { p: Player; c: Client | null; again: boolean; dead: number; m: number; /** When the phone was last heard in this round. */ heard: number; gone?: NodeJS.Timeout }
-interface Room { /** A random duel: cups are at stake, Telegram ids stay hidden. */ rnd?: boolean; met?: boolean; /** Friend invited by name; gets the challenge right inside the game. */ call?: string; code: string; seats: Seat[]; score: [number, number]; round: number; live: boolean; over: boolean; startAt: number; /** Countdown of the round, ms. */ ms: number; timer?: NodeJS.Timeout; at: number }
+interface Room { /** A random duel: cups are at stake, Telegram ids stay hidden. */ rnd?: boolean; met?: boolean; played?: boolean; /** Friend invited by name; gets the challenge right inside the game. */ call?: string; code: string; seats: Seat[]; score: [number, number]; round: number; live: boolean; over: boolean; startAt: number; /** Countdown of the round, ms. */ ms: number; timer?: NodeJS.Timeout; at: number }
 export type Note = 'ref' | 'seek';
 export interface Deps {
   store: Store; token: string;
@@ -34,7 +35,8 @@ export class Rooms {
   private since = new Map<string, number>();
   private d: Deps;
   /** Players looking for a random rival, longest wait first. */
-  private queue: { c: Client; at: number; rung?: boolean }[] = [];
+  private queue: { c: Client; at: number; rung?: boolean; fallback?: number }[] = [];
+  private simulations = new Map<Room, BotRound>();
   /** Rated matches of the same two people within a day: friends should not pump cups. */
   private pairs = new Map<string, { n: number; at: number }>();
   private told = 0;
@@ -90,7 +92,7 @@ export class Rooms {
     if (m.init && !u) { conn.send({ t: 'err', e: 'auth' }); conn.close(); return null; }
     const guest = /^[a-z0-9]{8,24}$/.test(m.guest) ? m.guest : randomBytes(6).toString('hex');
     const id = u ? String(u.id) : 'g' + guest, name = u ? cleanName(u.first_name) : (m.lang === 'ru' ? 'Гость ' : 'Guest ') + guest.slice(0, 3);
-    const c: Client = { conn, id, name, tg: !!u, skin: ID.test(m.skin) ? m.skin : 'drop', hat: ID.test(m.hat) ? m.hat : '', trail: ID.test(m.trail) ? m.trail : '', room: null };
+    const c: Client = { conn, id, name, tg: !!u, ru: m.lang === 'ru', skin: ID.test(m.skin) ? m.skin : 'drop', hat: ID.test(m.hat) ? m.hat : '', trail: ID.test(m.trail) ? m.trail : '', room: null };
     if (u) this.d.store.touch(id, name, u.language_code ?? 'en', sourceOf(u.start), this.inviter(u.start));
     if (u) this.d.store.setLook(id, [c.skin, c.hat, c.trail]);
     if (!this.online.has(id)) { this.online.set(id, new Set()); this.since.set(id, Date.now()); }
@@ -130,7 +132,7 @@ export class Rooms {
       case 'create': this.unseek(c); this.create(c); return;
       case 'join': this.unseek(c); this.join(c, String(m.code)); return;
       case 'leave': this.unseek(c); this.leave(c); return;
-      case 'seek': if (m.on) this.seek(c); else this.unseek(c); return;
+      case 'seek': if (m.on) this.seek(c, m.bots === true); else this.unseek(c); return;
       case 'pal': this.pal(c, typeof m.k === 'string' ? m.k : ''); return;
       case 'answer': {
         const f = this.d.store.answer(c.id, String(m.k), !!m.yes);
@@ -157,19 +159,22 @@ export class Rooms {
         if (!r.over) break;
         me.again = true;
         peer?.send({ t: 'again' });
-        if (r.seats.length === 2 && r.seats.every((s) => s.again && s.c)) { r.score = [0, 0]; r.round = 0; this.go(r); }
+        if (r.seats.length === 2 && r.seats.every((s) => s.p.bot || (s.again && s.c))) { r.score = [0, 0]; r.round = 0; this.go(r); }
         break;
       case 'dead':
+        if (this.simulations.has(r)) break;
         if (r.live && m.round === r.round && Date.now() >= r.startAt && !me.dead) { me.dead = Math.max(1, num(m.k, 1e6)); me.m = Math.round(Math.max(0, num(m.m, 99999))); this.judge(r); }
         break;
       case 'n': {
         if (!r.live || m.r !== r.round || !Array.isArray(m.q) || !Array.isArray(m.s)) break;
         me.heard = Date.now();
         if (!me.dead) me.m = Math.round(Math.max(0, num(m.m, 99999)));
-        peer?.send({
+        const packet: Extract<ClientMsg, { t: 'n' }> = {
           t: 'n', r: m.r, k: num(m.k, 1e6), a: num(m.a, 1e5), f: num(m.f, 1e5), l: num(m.l, 1e4), m: me.m,
           q: m.q.slice(0, 40).map((q) => Array.from({ length: 5 }, (_, k) => num(q?.[k], 1e6)) as PackedInput), s: m.s.slice(0, 8).map((v) => num(v, 1e7)),
-        });
+        };
+        const bot = this.simulations.get(r);
+        if (bot) bot.receive(packet); else peer?.send(packet);
         break;
       }
       case 'emo': peer?.send({ t: 'emo', e: Math.floor(Math.abs(num(m.e, 63))) }); break;
@@ -229,13 +234,27 @@ export class Rooms {
     const ms = this.d.countdown ?? (r.rnd && !r.met ? MEETING : COUNTDOWN), [a, b] = r.seats;
     r.met = true;
     // Cups may have changed since the last match.
-    for (const s of r.seats) s.p.cups = this.d.store.data.users[s.p.id]?.cups ?? 0;
+    for (const s of r.seats) if (!s.p.bot) s.p.cups = this.d.store.data.users[s.p.id]?.cups ?? 0;
     if (a.c) a.c.last = b.p.id; if (b.c) b.c.last = a.p.id;
     clearTimeout(r.timer); r.timer = undefined;
     r.round++; r.live = true; r.over = false; r.at = Date.now(); r.startAt = r.at + ms; r.ms = ms;
     for (const s of r.seats) { s.heard = r.startAt; s.dead = 0; s.m = 0; s.again = false; }
     const m: ServerMsg = { t: 'go', seed: randomInt(1e9), round: r.round, ms, score: r.score };
     for (const s of r.seats) s.c?.conn.send(m);
+    if (b.p.bot) {
+      if (r.round === 1) r.played = false;
+      const bot = new BotRound(m.seed, ms, b.p.bot.style, b.p.cups ?? 0);
+      this.simulations.set(r, bot);
+      r.timer = setInterval(() => {
+        const state = bot.advance(Date.now() - r.at, r.round);
+        if (state.packet) a.c?.conn.send(state.packet);
+        [a.m, b.m] = state.metres;
+        if (state.winner !== null) {
+          r.played ||= state.played;
+          this.finish(r, state.winner);
+        }
+      }, 32);
+    }
   }
 
   /** Deaths are compared by the shared match clock, not by whose message was faster. */
@@ -251,23 +270,33 @@ export class Rooms {
   }
   private finish(r: Room, w: number, quit?: 'left' | 'lost') {
     if (!r.live) return;
+    this.simulations.delete(r);
     clearTimeout(r.timer); r.timer = undefined;
     r.live = false; r.at = Date.now();
     r.score[w] = quit ? WINS : r.score[w] + 1;
     r.over = r.score[w] >= WINS;
     const cups = r.over && r.rnd ? this.rate(r, w) : null;
     for (const s of r.seats) s.c?.conn.send({ t: 'end', winner: w, score: r.score, m: [r.seats[0].m, r.seats[1].m], over: r.over, ...(quit ? { quit } : {}), ...cups });
-    if (r.over) { this.d.store.result(r.seats[w].p.id, r.seats[1 - w].p.id); for (const s of r.seats) this.push(s.p.id); }
+    if (r.over) {
+      if (r.seats[1].p.bot) r.seats[1].p.bot.vs[w]++;
+      this.d.store.result(r.seats[w].p.id, r.seats[1 - w].p.id);
+      for (const s of r.seats) this.push(s.p.id);
+    }
     else r.timer = setTimeout(() => this.go(r), this.d.pause ?? 3200);
   }
 
   /* ───────────── random rivals ───────────── */
 
-  private seek(c: Client) {
+  private seek(c: Client, bots: boolean) {
     // A repeated request may arrive when the rival has already been found: it must not end the fight.
-    if (this.queue.some((q) => q.c === c) || (c.room?.rnd && !c.room.over)) return;
+    if (c.room?.rnd && !c.room.over) return;
+    const current = this.queue.find(q => q.c === c);
+    if (current) {
+      current.fallback = bots ? current.fallback ?? Date.now() + randomInt(4000, 6001) : undefined;
+      return;
+    }
     this.leave(c);
-    this.queue.push({ c, at: Date.now() });
+    this.queue.push({ c, at: Date.now(), fallback: bots ? Date.now() + randomInt(4000, 6001) : undefined });
     this.match();
     this.spread();
   }
@@ -300,12 +329,25 @@ export class Rooms {
         if (cost < least) { least = cost; best = b; }
       }
       if (best) this.pair(a.c, best.c);
-      else if (!a.rung && now - a.at > 5000) {
+      else if (!a.fallback && !a.rung && now - a.at > 5000) {
         a.rung = true;
         // Nobody around: call those who asked for it, but let people sleep.
         const hour = new Date(now + 3 * 3600_000).getUTCHours();
         if (hour >= 10 && hour < 23) for (const id of this.d.store.ringers(now, (q) => q === a.c.id || this.online.has(q))) this.d.note?.('seek', id, a.c.name);
       }
+    }
+    // Finish matching people first. A private room or an older app never gets a bot.
+    for (const { c, fallback } of [...this.queue]) {
+      if (!fallback || now < fallback || c.away || this.simulations.size >= 32) continue;
+      this.unseek(c);
+      const r = this.open(), p = this.player(c);
+      r.rnd = true;
+      c.room = r;
+      const bot = opponent(c.ru, cups(c), c.last, this.d.store.data.users[c.id]?.rivals);
+      r.seats = [{ p, c, again: false, dead: 0, m: 0, heard: 0 },
+        { p: bot, c: null, again: false, dead: 0, m: 0, heard: 0 }];
+      this.announce(r);
+      this.go(r);
     }
   }
   private pair(a: Client, b: Client) {
@@ -320,6 +362,11 @@ export class Rooms {
   private rate(r: Room, w: number): { cups: [number, number]; diff: [number, number] } | null {
     const [a, b] = r.seats.map((s) => s.p.id), key = [a, b].sort().join('|'), now = Date.now(), p = this.pairs.get(key) ?? { n: 0, at: now };
     if (isGuest(a) || isGuest(b)) return null;
+    const rival = r.seats[1].p;
+    if (rival.bot) {
+      const d = this.d.store.rateBot(a, rival.skin, w === 0, !!r.played);
+      return d ? { cups: [d.cups, rival.cups ?? 0], diff: [d.diff, 0] } : null;
+    }
     if (now - p.at > 86400_000) { p.n = 0; p.at = now; }
     p.n++; this.pairs.set(key, p);
     const d = p.n > 8 ? { won: 0, lost: 0 } : this.d.store.rate(r.seats[w].p.id, r.seats[1 - w].p.id);

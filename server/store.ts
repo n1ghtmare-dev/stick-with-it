@@ -2,6 +2,7 @@
 import { createHash, createHmac, randomBytes, randomInt } from 'node:crypto';
 import type { AdminData } from '../src/admin/types.ts';
 import { cupsFor, rankName } from '../src/net/rank.ts';
+import { BOT_WIN, BOT_LOSS } from '../src/net/protocol.ts';
 import type { Podium, Racer } from './league.ts';
 import type { Ask, Look, Profile, Refs, Won } from '../src/net/protocol.ts';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -16,6 +17,7 @@ export interface User { name: string; lang: 'ru' | 'en'; src: string; at: number
   look?: Look;
   /** Random duels: cups now, the best ever, matches played. */
   cups?: number; peak?: number; rated?: number;
+  rivals?: Record<string, [wins: number, losses: number]>;
   /** Friendship offers waiting for an answer: who and when. */
   asks?: Record<string, number>;
   /** Own invitation code, who invited this player, whom this player has invited; `ok` once the newcomer has really played. */
@@ -220,6 +222,20 @@ export class Store {
     if (l) l[1]++;
     this.dirty = true;
     this.settled(winner); this.settled(loser);
+  }
+  /** Characters have no user account, board entry or social activity. */
+  rateBot(id: string, skin: string, win: boolean, played: boolean) {
+    const u = this.data.users[id];
+    if (!u) return null;
+    const before = u.cups ?? 0;
+    u.cups = Math.max(0, before + (win ? (played ? BOT_WIN : 0) : -BOT_LOSS));
+    u.peak = Math.max(u.peak ?? 0, u.cups);
+    u.rated = (u.rated ?? 0) + 1;
+    if (win) u.wins = (u.wins ?? 0) + 1;
+    const vs = ((u.rivals ??= {})[skin] ??= [0, 0]);
+    vs[win ? 0 : 1]++;
+    this.dirty = true;
+    return { cups: u.cups, diff: u.cups - before };
   }
   /** Moves the cups of a random duel. Both players must be known to the server. */
   rate(winner: string, loser: string): { won: number; lost: number } | null {

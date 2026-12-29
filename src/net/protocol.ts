@@ -1,5 +1,9 @@
 /** Messages shared by the game client and the duel server. */
-export interface Player { /** Empty for a random rival: Telegram ids are shown to friends only. */ id: string; name: string; skin: string; hat: string; trail?: string; cups?: number; /** Signed in with Telegram, so may become a friend. */ tg?: boolean }
+export type Style = 'swift' | 'precise' | 'ink' | 'bold';
+export interface Player { /** Empty for a random rival: Telegram ids are shown to friends only. */ id: string; name: string; skin: string; hat: string; trail?: string; cups?: number; /** Signed in with Telegram, so may become a friend. */ tg?: boolean;
+  bot?: { style: Style; vs: [number, number] };
+}
+export const BOT_WIN = 12, BOT_LOSS = 4;
 /** What a blob wears. */
 export type Look = [skin: string, hat: string, trail: string];
 export interface Friend { /** Opaque key of the profile. */ k?: string; look?: Look; id: string; name: string; w: number; l: number; on: boolean; cups?: number }
@@ -26,7 +30,7 @@ export type ClientMsg = Relay
   | { t: 'away'; on: boolean }
   | { t: 'look'; skin: string; hat: string; trail: string }
   /** Look for a random rival, or stop looking. */
-  | { t: 'seek'; on: boolean }
+  | { t: 'seek'; on: boolean; bots?: boolean }
   /** Offer friendship to the last rival; answer someone's offer; let the bot call when somebody looks for a fight. */
   | { t: 'pal'; /** Profile key; the last rival when absent. */ k?: string } | { t: 'answer'; k: string; yes: boolean } | { t: 'bell'; on: boolean }
   | { t: 'decline'; code: string; late: boolean }
