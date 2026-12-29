@@ -89,6 +89,10 @@ svg .f { fill: currentColor; stroke: none; }
 .profile-count svg { width: 14px; height: 14px; }
 .home-bar .profile-link:has(.profile-count:not([hidden])) { padding-right: 7px; }
 .profile-asks { display: contents; }
+.profile-friends { display: grid; gap: 12px; min-width: 0; scroll-margin-top: 8px; }
+.profile-friends .item { padding: 11px 12px 14px; gap: 8px; }
+.profile-friends .btn.small { padding-inline: 10px; gap: 6px; }
+.profile-friends .peek small { white-space: normal; }
 .home-bar > .chip:not(.profile-link) { min-width: 0; overflow: hidden; }
 .summary { flex: none; width: min(100%, 400px); margin: clamp(12px, 3vh, 30px) 0 16px; border-radius: 26px; background: #0c2731ed; box-shadow: inset 0 1px #ffffff42, 0 6px #071f27, 0 14px 28px #06171f55; }
 .standing { display: flex; align-items: center; gap: clamp(8px, 3vw, 16px); width: 100%; padding: 16px; border-radius: 26px; text-align: left; background: radial-gradient(circle at 12% 50%, #ffd25733, transparent 38%), linear-gradient(110deg, #287c892e, #2889ae36); }

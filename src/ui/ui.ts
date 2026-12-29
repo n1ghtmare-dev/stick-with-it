@@ -253,10 +253,16 @@ export class UI {
       badge.innerHTML = I.mail + this.asks.length;
       badge.setAttribute('aria-label', this.t(`Заявки в друзья, ${this.asks.length}`, `Friend requests, ${this.asks.length}`));
     }
-    const list = this.screen.querySelector<HTMLElement>('.profile-asks');
-    if (list) {
+    const list = this.screen.querySelector<HTMLElement>('.profile-asks'), friends = this.screen.querySelector<HTMLElement>('.profile-friends');
+    if (list && friends) {
       const acts: Record<string, () => void> = {};
       list.innerHTML = this.requestRows(acts, () => this.myProfile());
+      const rows = this.friendRows(acts, true);
+      const empty = !initData() ? this.t('Друзья доступны в Telegram', 'Friends are available in Telegram')
+        : !this.friends ? this.t('Подключаемся…', 'Connecting…')
+        : this.t('Добавляй друзей после дуэли или из профиля игрока', 'Add friends after a duel or from a player’s profile');
+      friends.innerHTML = `<h3>${this.t('Друзья', 'Friends')}${rows ? ' · ' + this.friends!.length : ''}</h3>${rows || `<p class="note">${empty}</p>`}`;
+      acts.friends = () => friends.scrollIntoView({ block: 'start' });
       for (const [key, fn] of Object.entries(acts)) this.actions.set(key, fn);
       if (this.g.stage) {
         const { x, y } = this.profileSpot();
@@ -857,9 +863,9 @@ export class UI {
 
   /* ───────────── player's page ───────────── */
 
-  private myProfile() {
+  private myProfile(scroll = 0) {
     this.toasts.querySelectorAll('.friend-notice').forEach(el => el.remove());
-    this.who('me', this.t('Мой профиль', 'My profile'), [save.skin, save.hat, save.trail], () => this.menu(false));
+    this.who('me', this.t('Мой профиль', 'My profile'), [save.skin, save.hat, save.trail], () => this.menu(false), scroll);
   }
 
   private profileSpot() {
@@ -868,27 +874,30 @@ export class UI {
   }
 
   /** The living blob of another player in the fitting room, with rank, records and everything worn. */
-  private who(k: string, name: string, look: Look | undefined, back: () => void) {
+  private who(k: string, name: string, look: Look | undefined, back: () => void, scroll = 0) {
     const [skin, hat, trail] = look ?? ['drop', '', ''], ru = this.lang === 'ru', acts: Record<string, () => void> = { back };
     if (this.g.mode !== 'menu') this.g.playMenu();
     const things = ([['skin', skin], ['hat', hat], ['trail', trail]] as [Shelf, string][]).map(([shelf, id]) => {
       const w = WARES.find((q) => q.shelf === shelf && q.id === id);
       return `<div class="good still" style="--r:${w ? RARITY[w.rarity].c : 'transparent'}">${this.picture(shelf, id)}<span class="nm">${id || shelf === 'skin' ? this.nameOf(keyOf(shelf, id)) : shelf === 'hat' ? this.t('без шапки', 'no hat') : this.t('без следа', 'no trail')}</span><small style="color:${w ? RARITY[w.rarity].c : 'var(--dim)'}">${w ? this.t(RARITY[w.rarity].ru, RARITY[w.rarity].en) : this.t('простое', 'plain')}</small></div>`;
     }).join('');
-    this.show(`<div class="bar"><button class="btn teal ico" data-a="back" aria-label="${this.t('Назад', 'Back')}">${I.back}</button><h2>${esc(name)}</h2><span class="chip" id="wc" hidden></span></div><div class="window"><div class="tag" id="wt" hidden></div></div>
-      <div class="sheet who-is"><div class="scroll">${k === 'me' ? '<div class="profile-asks"></div>' : ''}<div id="wr" class="ghost meter"></div><div id="ws" class="facts4">${'<span class="ghost"></span>'.repeat(4)}</div><h3>${this.t('На капле', 'Wearing')}</h3><div class="deals">${things}</div></div><div class="buy" id="wb"><span class="ghost"></span></div></div>`, 'stage', acts, back);
+    this.show(`<div class="bar"><button class="btn teal ico" data-a="back" aria-label="${this.t('Назад', 'Back')}">${I.back}</button><h2>${esc(name)}</h2>${k === 'me' ? `<button class="chip" data-a="friends">${I.crew}${this.t('Друзья', 'Friends')}</button>` : ''}</div><div class="window"><div class="tag" id="wt" hidden></div></div>
+      <div class="sheet who-is"><div class="scroll">${k === 'me' ? '<div class="profile-asks"></div>' : ''}<div id="wr" class="ghost meter"></div><div id="ws" class="facts4">${'<span class="ghost"></span>'.repeat(4)}</div>${k === 'me' ? '<section class="profile-friends"></section>' : ''}<h3>${this.t('На капле', 'Wearing')}</h3><div class="deals">${things}</div></div><div class="buy" id="wb"><span class="ghost"></span></div></div>`, 'stage', acts, back);
     this.view = 'who';
     if (k === 'me') this.inbox();
     const { x, y } = this.profileSpot(), best = Math.max(...([['skin', skin], ['hat', hat], ['trail', trail]] as const).map(([s, id]) => WARES.find((w) => w.shelf === s && w.id === id)?.rarity ?? 0));
     this.g.stage = { skin, hat, trail, x: x / innerWidth, y: y / innerHeight };
     this.party.cheer(x, y, RARITY[best].c); sound.play('air'); haptic('soft');
     const box = this.screen.querySelector('.who-is')!, acts2 = this.actions;
+    const pane = box.querySelector('.scroll')!;
+    if (scroll) pane.scrollTop = scroll;
     const local: Profile = { k, name, look: [skin, hat, trail], me: true, fr: false, cups: save.cups, peak: save.peak, place: 0,
       climb: save.climb, wins: save.stat.duel ?? 0, lv: save.lv.filter(l => l?.[0] & 1).length, stars: totalStars() };
     const fetchProfile = k === 'me' && !initData() ? Promise.resolve(null) : loadProfile(k);
     void fetchProfile.then((p) => { if (!box.isConnected) return;
       if (k === 'me' && p?.me) this.screen.querySelector('.bar h2')!.textContent = p.name;
       this.portfolio(k === 'me' ? (p?.me ? { ...p, lv: local.lv, stars: local.stars } : local) : p, ru);
+      if (scroll) pane.scrollTop = scroll;
       if (p?.tp) acts2.set('film', () => void this.watch(p.k, 'c', p, () => this.who(k, name, look, back)));
       // The page has got its final height: the blob moves to the middle of what is left.
       const s = this.profileSpot();
@@ -1061,18 +1070,26 @@ export class UI {
     return asks ? `<h3>${this.t('Заявки в друзья', 'Friend requests')} · ${this.asks.length}</h3>${asks}` : '';
   }
 
+  private friendRows(acts: Record<string, () => void>, profile: boolean) {
+    return (this.friends ?? []).map((f, i) => {
+      acts['f' + i] = () => this.challenge(f.id, f.name);
+      if (f.k) acts['o' + i] = () => {
+        const scroll = this.screen.querySelector('.scroll')!.scrollTop;
+        this.who(f.k!, f.name, f.look, () => profile ? this.myProfile(scroll) : this.lobby());
+      };
+      if (!profile) acts['x' + i] = () => this.link.send({ t: 'unfriend', id: f.id });
+      const status = f.on ? this.t('В игре', 'Online') : this.t('Не в игре', 'Offline');
+      return `<div class="item"><button class="peek" data-a="o${i}">${this.mini(f.look, f.on)}<div>${esc(f.name)}<small>${profile ? status + ' ·' : this.t('победы', 'wins')} ${f.w} : ${f.l}</small></div></button><button class="btn pink small" data-a="f${i}">${I.swords}${this.t('В бой', 'Fight')}</button>${profile ? '' : `<button class="x" data-a="x${i}" aria-label="${this.t('Удалить из друзей', 'Remove friend')}">×</button>`}</div>`;
+    }).join('');
+  }
+
   private lobby() {
     this.toasts.querySelectorAll('.friend-notice').forEach(el => el.remove());
     const back = () => { this.quitDuel(); if (!inTelegram()) { this.link.close(); this.friends = null; } this.menu(this.g.mode !== 'menu'); }, on = this.link.online, acts: Record<string, () => void> = { back, invite: () => this.link.send({ t: 'create' }) };
     if (this.g.mode !== 'menu') this.g.playMenu();
     guardClose(false);
     Object.assign(acts, { find: () => this.seek(), road: () => this.road() });
-    const rows = (this.friends ?? []).map((f, i) => {
-      acts['f' + i] = () => this.challenge(f.id, f.name);
-      if (f.k) acts['o' + i] = () => this.who(f.k!, f.name, f.look, () => this.lobby());
-      acts['x' + i] = () => this.link.send({ t: 'unfriend', id: f.id });
-      return `<div class="item"><button class="peek" data-a="o${i}">${this.mini(f.look, f.on)}<div>${esc(f.name)}<small>${this.t('победы', 'wins')} ${f.w} : ${f.l}</small></div></button><button class="btn pink small" data-a="f${i}">${I.swords}${this.t('В бой', 'Fight')}</button><button class="x" data-a="x${i}" aria-label="${this.t('Удалить из друзей', 'Remove friend')}">×</button></div>`;
-    }).join('');
+    const rows = this.friendRows(acts, false);
     this.show(this.header(this.t('Дуэль', 'Duel')) + `<div class="scroll">
       ${this.requestRows(acts, () => this.lobby())}
       ${this.meter(save.cups)}
