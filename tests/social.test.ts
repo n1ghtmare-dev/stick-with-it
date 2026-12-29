@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { Rooms } from '../server/rooms.ts';
+import { FriendNotices } from '../server/friend-notices.ts';
 import { Store } from '../server/store.ts';
 import { PROTOCOL } from '../src/net/protocol.ts';
 import type { ClientMsg, ServerMsg } from '../src/net/protocol.ts';
@@ -25,7 +26,8 @@ function setup() {
     const last = <T extends ServerMsg['t']>(t: T) => log.findLast((m) => m.t === t) as Extract<ServerMsg, { t: T }> | undefined;
     return { say, log, last, close: c.close };
   };
-  return { store, rooms, notes, client };
+  const notices = new FriendNotices(store, async (to, name) => { notes.push(`pal:${name}>${to}`); return true; });
+  return { store, rooms, notes, client, notices };
 }
 /** The one who sits in `loser` dies in both rounds. */
 async function lose(loser: ReturnType<ReturnType<typeof setup>['client']>) {
@@ -90,12 +92,15 @@ test('guests may play but win no cups', async () => {
 });
 
 test('friendship after a fight: offer, answer, and a mutual wish', async () => {
-  const { client, store, notes } = setup(), a = client(1, 'Аня'), b = client(2, 'Боря');
+  const { client, store, notes, notices } = setup(), a = client(1, 'Аня'), b = client(2, 'Боря');
   a.say({ t: 'pal' });
   assert.equal(a.last('pal'), undefined, 'there was no fight yet');
   a.say({ t: 'seek', on: true }); b.say({ t: 'seek', on: true });
   a.say({ t: 'pal' });
   assert.deepEqual([a.last('pal')!.s, b.last('pal')!.s], ['sent', 'wants']);
+  assert.equal(b.last('pal')!.rival, true);
+  await notices.tick(true);
+  assert.deepEqual(notes, ['pal:Аня>2']);
   const [ask] = b.last('friends')!.asks;
   assert.equal(ask.name, 'Аня');
   assert.ok(!/^\d+$/.test(ask.k), 'the key does not reveal the id');
@@ -114,7 +119,9 @@ test('friendship after a fight: offer, answer, and a mutual wish', async () => {
   const e = client(5, 'Ева'), f = client(6, 'Фёдор');
   e.say({ t: 'seek', on: true }); f.say({ t: 'seek', on: true });
   f.close(); e.say({ t: 'pal' }); e.say({ t: 'pal' });
-  assert.deepEqual(notes, ['pal:Ева>6']);
+  await notices.tick(true);
+  await notices.tick(true);
+  assert.deepEqual(notes, ['pal:Аня>2', 'pal:Ева>6']);
   assert.equal(client(6, 'Фёдор').last('me')!.asks.length, 1);
 });
 
@@ -213,12 +220,15 @@ test('a profile shows the look and the records, and keeps private things for fri
   assert.equal(store.byKey(k), '');
 });
 
-test('friendship can be offered from a profile, without messages from the bot', () => {
-  const { client, store, notes } = setup(), a = client(1, 'Аня'), b = client(2, 'Боря');
+test('a profile request to an offline player waits for the bot and survives a reconnect', async () => {
+  const { client, store, notes, notices } = setup(), a = client(1, 'Аня'), b = client(2, 'Боря');
   b.close();
   a.say({ t: 'pal', k: store.keyOf('2') });
   assert.equal(a.last('pal')!.s, 'sent');
+  await notices.tick(false);
   assert.deepEqual(notes, []);
+  await notices.tick(true);
+  assert.deepEqual(notes, ['pal:Аня>2']);
   assert.ok(store.profile('2', '1', false).sent);
   const b2 = client(2, 'Боря'), [ask] = b2.last('me')!.asks;
   assert.equal(ask.name, 'Аня');
@@ -226,4 +236,36 @@ test('friendship can be offered from a profile, without messages from the bot', 
   assert.ok(store.data.users['1'].friends['2'] && store.data.users['2'].friends['1']);
   a.say({ t: 'pal', k: store.keyOf('1') });
   assert.equal(store.asks('1').length, 0, 'nobody befriends oneself');
+});
+
+test('an unrelated request during a duel does not change the rival button or notify twice', async () => {
+  const { client, store, notes, notices } = setup(), a = client(1, 'Аня'), b = client(2, 'Боря'), c = client(3, 'Вера');
+  b.say({ t: 'seek', on: true }); c.say({ t: 'seek', on: true });
+  for (let i = 0; i < 2; i++) a.say({ t: 'pal', k: store.keyOf('2') });
+  assert.equal(b.last('pal')!.rival, false);
+  assert.equal(b.log.filter(m => m.t === 'pal').length, 1);
+  assert.equal(b.last('friends')!.asks.length, 1);
+  await Promise.all([notices.tick(true), notices.tick(true)]);
+  assert.deepEqual(notes, ['pal:Аня>2']);
+  b.say({ t: 'answer', k: store.keyOf('1'), yes: false });
+  assert.deepEqual(b.last('friends')!.asks, []);
+});
+
+test('failed bot sends are bounded, do not erase the request and stop after an answer', async () => {
+  const { client, store } = setup(), a = client(1, 'Аня'), b = client(2, 'Боря');
+  let count = 0;
+  const bot = new FriendNotices(store, async () => { count++; return false; });
+  const request = () => a.say({ t: 'pal', k: store.keyOf('2') });
+  request();
+  const now = Date.now();
+  for (const ms of [0, 1000, 120000, 720000, 1500000]) await bot.tick(true, now + ms);
+  assert.equal(count, 3);
+  assert.equal(store.asks('2').length, 1);
+  b.say({ t: 'answer', k: store.keyOf('1'), yes: false });
+  request();
+  await bot.tick(true);
+  b.say({ t: 'answer', k: store.keyOf('1'), yes: true });
+  await bot.tick(true, now + 300000);
+  assert.equal(count, 4);
+  assert.deepEqual(store.data.notices, []);
 });

@@ -60,6 +60,7 @@ const I = {
   top: '<svg viewBox="0 0 24 24"><path d="M4 20v-6h5v6M9.500 20V5h5v15M15 20v-9h5v9"/></svg>',
   star: '<svg viewBox="0 0 24 24"><path d="M12 3.8l2.55 5.17 5.7.83-4.12 4.02.97 5.68L12 16.82 6.9 19.5l.97-5.68L3.75 9.8l5.7-.83z"/></svg>',
   crew: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8.500" r="3.700"/><path d="M2.500 19.500c.5-4 3-6 6.500-6s6 2 6.500 6M18.500 7v7M15 10.500h7"/></svg>',
+  mail: '<svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="15" rx="3"/><path d="m3 7 9 7 9-7"/></svg>',
   bell: '<svg viewBox="0 0 24 24"><path d="M6 16.500V11a6 6 0 0 1 12 0v5.500l1.500 2h-15zM10 21h4"/></svg>',
   hat: '<svg viewBox="0 0 24 24"><path d="M3.500 18h17M6.500 18l1-10.500c3-1.500 6-1.500 9 0l1 10.500M7 13.500c3.500 1 6.500 1 10 0"/></svg>',
   drop: '<svg viewBox="0 0 24 24"><path d="M12 3.500c2 4 6.500 6.500 6.500 11a6.500 6.500 0 0 1-13 0c0-4.500 4.500-7 6.500-11z"/></svg>',
@@ -215,6 +216,7 @@ export class UI {
     d.className = 'toast'; d.innerHTML = `${icon}<span>${text}</span>`;
     this.toasts.append(d);
     setTimeout(() => d.remove(), 2900);
+    return d;
   }
   private achievements() {
     checkAchievements().forEach((a, i) => setTimeout(() => { this.toast(`${this.t(a.ru, a.en)}  +${a.prize}`, STAR); sound.play('star', 1); }, 500 + i * 900));
@@ -236,12 +238,21 @@ export class UI {
   private goods(shelf: Shelf): { id: string; ru: string; en: string }[] { return shelf === 'skin' ? SKINS : shelf === 'hat' ? HATS : shelf === 'trail' ? TRAILS : EMOS; }
   /** Keeps the number on the chest button true. */
   private pocket() {
+    this.inbox();
     const n = document.getElementById('pocket'), k = boxes() + +giftReady();
     if (n) { n.textContent = String(k); n.hidden = !k; n.closest('.perk')!.classList.toggle('full', k > 0); }
     const c = document.getElementById('claims'), q = refClaims(this.me.refs).length;
     if (c) { const p = c.closest('.perk')!; c.textContent = String(q); c.hidden = !q; p.classList.toggle('gifts', q > 0); p.querySelector('small')!.textContent = q ? this.t('Забери подарок!', 'Take your gift!') : this.t('Позвать друга', 'Invite'); }
     const t = this.screen.querySelector<HTMLElement>('.dock [data-a=top]');
     if (t) { t.querySelector('i')?.remove(); if (leagueClaims(this.me.won).length) t.insertAdjacentHTML('beforeend', '<i>!</i>'); }
+  }
+  private inbox() {
+    const b = this.screen.querySelector<HTMLButtonElement>('[data-a=requests]');
+    if (!b) return;
+    const n = this.asks.length;
+    b.hidden = !n;
+    b.querySelector('i')!.textContent = String(n);
+    b.querySelector('small')!.textContent = this.t('Заявки в друзья', 'Friend requests');
   }
   private wallet() { return `<span class="chip">${GEM}${save.drops}</span>`; }
   private header(title: string) { return `<div class="bar"><button class="btn teal ico" data-a="back" aria-label="${this.t('Назад', 'Back')}">${I.back}</button><h2>${title}</h2>${this.wallet()}</div>`; }
@@ -323,6 +334,7 @@ export class UI {
       </section>` : `<h1 class="logo">${logo}</h1>`}<div class="grow"></div>
       <div class="perks">
         <button class="perk pop" data-a="crew"><span class="ic">${I.crew}</span><b>+${REF.drops}</b><i id="claims" hidden></i><small></small></button>
+        <button class="perk requests pop" data-a="requests" hidden aria-live="polite"><span class="ic">${I.mail}</span><i></i><small></small></button>
         <button class="perk chest pop" data-a="box"><img src="${art('chest')}" alt=""><i id="pocket"></i><small>${this.t('Сундуки', 'Chests')}</small></button>
       </div>
       <div class="menu">
@@ -340,7 +352,7 @@ export class UI {
       standing: () => this.board(r?.day ? 'day' : 'climb'),
       again: () => held ? this.goOn(!!r?.day) : this.climb(!!r?.day),
       share: () => void last?.send(), story: () => { if (last?.story) this.story(last.story); },
-      duel: () => this.duel(), play: () => this.level(next), climb: () => this.climbMenu(), free: () => this.free(), levels: () => this.levels(),
+      duel: () => { this.duel(); askToWrite(); }, requests: () => this.duel(), play: () => this.level(next), climb: () => this.climbMenu(), free: () => this.free(), levels: () => this.levels(),
       top: () => this.board(leagueClaims(this.me.won).length ? 'week' : 'day'), shop: () => this.shop('skin'), box: () => this.shop('box'), crew: () => this.crew(() => this.menu(false)), ach: () => this.ach(), set: () => this.settings(() => this.menu(false)),
     }, null);
     this.view = 'menu';
@@ -1014,13 +1026,14 @@ export class UI {
   }
 
   private lobby() {
+    this.toasts.querySelectorAll('.friend-notice').forEach(el => el.remove());
     const back = () => { this.quitDuel(); if (!inTelegram()) { this.link.close(); this.friends = null; } this.menu(this.g.mode !== 'menu'); }, on = this.link.online, acts: Record<string, () => void> = { back, invite: () => this.link.send({ t: 'create' }) };
     if (this.g.mode !== 'menu') this.g.playMenu();
     guardClose(false);
     Object.assign(acts, { find: () => this.seek(), road: () => this.road() });
     const asks = this.asks.map((a, i) => {
       acts['y' + i] = () => this.link.send({ t: 'answer', k: a.k, yes: true });
-      acts['n' + i] = () => { this.link.send({ t: 'answer', k: a.k, yes: false }); this.asks = this.asks.filter((q) => q !== a); this.lobby(); };
+      acts['n' + i] = () => this.link.send({ t: 'answer', k: a.k, yes: false });
       acts['z' + i] = () => this.who(a.k, a.name, a.look, () => this.lobby());
       return `<div class="item ask"><button class="peek" data-a="z${i}">${this.mini(a.look)}<div>${esc(a.name)}<small>${this.t('хочет дружить', 'wants to be friends')}</small></div></button><button class="btn blue small" data-a="y${i}" aria-label="${this.t('Принять', 'Accept')}">${I.yes}</button><button class="x" data-a="n${i}" aria-label="${this.t('Отклонить', 'Decline')}">×</button></div>`;
     }).join('');
@@ -1031,10 +1044,10 @@ export class UI {
       return `<div class="item"><button class="peek" data-a="o${i}">${this.mini(f.look, f.on)}<div>${esc(f.name)}<small>${this.t('победы', 'wins')} ${f.w} : ${f.l}</small></div></button><button class="btn pink small" data-a="f${i}">${I.swords}${this.t('В бой', 'Fight')}</button><button class="x" data-a="x${i}" aria-label="${this.t('Удалить из друзей', 'Remove friend')}">×</button></div>`;
     }).join('');
     this.show(this.header(this.t('Дуэль', 'Duel')) + `<div class="scroll">
+      ${asks ? `<h3>${this.t('Заявки в друзья', 'Friend requests')} · ${this.asks.length}</h3>${asks}` : ''}
       ${this.meter(save.cups)}
       <button class="btn blue big wide two" data-a="find">${I.swords}<span>${this.t('Найти соперника', 'Find a rival')}<small id="near"></small></span></button>
       <button class="btn pink wide" data-a="invite" ${on ? '' : 'disabled'}>${I.send}${on ? this.t('Позвать друга', 'Invite a friend') : this.t('Подключаемся…', 'Connecting…')}</button>
-      ${asks}
       <div class="how"><p>${I.up}${this.t('Продержись дольше', 'Outlast them')}</p><p>${I.ram}${this.t('Сбивай', 'Ram')}</p><p>${I.blot}${this.t(`${INK_COST} капли = клякса`, `${INK_COST} drops = ink`)}</p></div>
       ${rows ? `<h3>${this.t('Друзья', 'Friends')}</h3>${rows}` : `<p class="note">${inTelegram() ? this.t('Друзья появятся здесь', 'Friends will appear here') : this.t('Друзья и ранги сохраняются в Telegram', 'Friends and ranks are kept in Telegram')}</p>`}</div>`, 'solid', acts, back);
     this.view = 'lobby';
@@ -1160,8 +1173,9 @@ export class UI {
         break;
       }
       case 'friends': {
-        const more = m.asks.length > this.asks.length;
+        const more = m.asks.some(a => !this.asks.some(old => old.k === a.k));
         this.friends = m.friends; this.asks = m.asks;
+        this.inbox();
         if (this.view === 'lobby') { const y = this.screen.querySelector('.scroll')?.scrollTop ?? 0; this.lobby(); this.screen.querySelector('.scroll')!.scrollTop = more ? 0 : y; }
         break;
       }
@@ -1171,10 +1185,12 @@ export class UI {
         this.seekers = m.n; this.radar();
         break;
       case 'pal':
-        this.pal = m.s;
-        if (m.s === 'both') { this.toast(`🤝 ${esc(m.name)}: ${this.t('теперь вы друзья!', 'you are friends now!')}`); sound.play('win'); haptic('success'); if (this.room) this.room.fr = true; }
-        else if (m.s === 'wants') { if (this.room?.live) this.toast(`🤝 ${esc(m.name)} ${this.t('хочет дружить', 'wants to be friends')}`); sound.play('star', 1); haptic('medium'); }
-        this.palButton();
+        if (m.rival !== false) { this.pal = m.s; this.palButton(); }
+        if (m.s === 'both') { this.toast(`🤝 ${esc(m.name)}: ${this.t('теперь вы друзья!', 'you are friends now!')}`); sound.play('win'); haptic('success'); if (this.room && m.rival !== false) this.room.fr = true; }
+        else if (m.s === 'wants') {
+          if (this.view !== 'lobby') this.toast(`${esc(m.name)} ${this.t('хочет дружить', 'wants to be friends')}`, I.mail).classList.add('friend-notice');
+          sound.play('star', 1); haptic('medium');
+        }
         break;
       case 'room': {
         const first = !r || r.code !== m.code;

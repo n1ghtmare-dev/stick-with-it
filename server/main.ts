@@ -12,6 +12,7 @@ import { cleanName, sourceOf, verifyInit } from './auth.ts';
 import { Board } from './board.ts';
 import { Dares } from './dares.ts';
 import { News } from './news.ts';
+import { FriendNotices } from './friend-notices.ts';
 import { Rooms } from './rooms.ts';
 import { Stories } from './stories.ts';
 import { Store } from './store.ts';
@@ -40,6 +41,8 @@ const challenge = (to: string, from: string, code: string, waiting = false) => a
 // Nobody waits for this one, so the bot may take its time with a bad connection.
 const news = new News(store, (m) => ask({ news: m }, 120_000));
 setInterval(() => void news.tick(!!agent), 3000);
+const notices = new FriendNotices(store, (to, from, ru) => ask({ note: 'pal', to, from, ru }, 120_000));
+setInterval(() => void notices.tick(!!agent), 1000);
 function isAgent(q: IncomingMessage) {
   const a = Buffer.from(q.headers.authorization ?? ''), b = Buffer.from('Bearer ' + agentKey);
   return !!agentKey && a.length === b.length && timingSafeEqual(a, b);

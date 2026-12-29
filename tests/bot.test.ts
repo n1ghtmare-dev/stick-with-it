@@ -118,6 +118,7 @@ test('a personal link is a friend with a present, and the bot passes short news 
   assert.doesNotMatch(calls[1].text, /сундук/);
   assert.ok(await bot.note('pal', '5', 'Боря <b>', true) && await bot.note('seek', '5', 'Боря', true) && await bot.note('ref', '5', 'Bob', false));
   assert.match(calls[2].text, /&lt;b&gt;.*хочет дружить/);
+  assert.match(calls[2].keyboard, /duel=1/);
   assert.match(calls[3].keyboard, /duel=find/);
   assert.match(calls[4].text, /200 drops/);
 });

@@ -10,11 +10,11 @@ export interface Conn { send(m: ServerMsg): void; close(): void }
 interface Client { conn: Conn; id: string; name: string; tg: boolean; skin: string; hat: string; trail: string; room: Room | null; /** Last rival, may be offered friendship. */ last?: string; /** The app is minimised: time does not count. */ away?: boolean; /** Offers of friendship made in this visit. */ offers?: number }
 interface Seat { p: Player; c: Client | null; again: boolean; dead: number; m: number; /** When the phone was last heard in this round. */ heard: number; gone?: NodeJS.Timeout }
 interface Room { /** A random duel: cups are at stake, Telegram ids stay hidden. */ rnd?: boolean; met?: boolean; /** Friend invited by name; gets the challenge right inside the game. */ call?: string; code: string; seats: Seat[]; score: [number, number]; round: number; live: boolean; over: boolean; startAt: number; /** Countdown of the round, ms. */ ms: number; timer?: NodeJS.Timeout; at: number }
-export type Note = 'pal' | 'ref' | 'seek';
+export type Note = 'ref' | 'seek';
 export interface Deps {
   store: Store; token: string;
   challenge(to: string, from: string, code: string, waiting?: boolean): Promise<boolean>;
-  /** Messages nobody waits for: a friendship offer, an invited friend who has started to play, a call to fight. */
+  /** Best effort messages. Friendship offers are queued in the store. */
   note?(kind: Note, to: string, name: string): void;
   /** Who has sent the challenge with this code. */
   author?(code: string): string;
@@ -339,17 +339,16 @@ export class Rooms {
     // From the leaderboard one could write to everybody: a few offers a visit are enough.
     if (key && (c.offers = (c.offers ?? 0) + 1) > 10) { c.conn.send({ t: 'err', e: 'wait' }); return; }
     const fresh = store.ask(c.id, to), here = this.online.get(to);
-    c.conn.send({ t: 'pal', s: 'sent', name: users[to].name });
+    c.conn.send({ t: 'pal', s: 'sent', name: users[to].name, rival: c.last === to });
+    if (!fresh) return;
     this.push(to);
-    for (const q of here ?? []) q.conn.send({ t: 'pal', s: 'wants', name: c.name });
-    // The bot speaks up only for those who have really met in a fight.
-    if (!here && fresh && !key) this.d.note?.('pal', to, c.name);
+    for (const q of here ?? []) q.conn.send({ t: 'pal', s: 'wants', name: c.name, rival: q.last === c.id });
   }
   private united(a: string, b: string) {
     const { users } = this.d.store.data;
     for (const [x, y] of [[a, b], [b, a]]) {
       this.push(x);
-      for (const c of this.online.get(x) ?? []) c.conn.send({ t: 'pal', s: 'both', name: users[y]?.name ?? '' });
+      for (const c of this.online.get(x) ?? []) c.conn.send({ t: 'pal', s: 'both', name: users[y]?.name ?? '', rival: c.last === y });
     }
   }
 

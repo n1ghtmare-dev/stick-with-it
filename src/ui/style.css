@@ -407,6 +407,10 @@ svg .f { fill: currentColor; stroke: none; }
 .perk { position: relative; display: grid; justify-items: center; pointer-events: auto; transition: transform .16s var(--spring); text-shadow: 0 2px 4px rgba(0, 0, 0, .55); }
 .perk:active { transform: scale(.93); }
 .perk small { font-size: 13px; margin-top: 3px; }
+.perk.requests[hidden] { display: none; }
+.perk.requests .ic { background: #2fbcff; box-shadow: 0 5px 0 #0f68c9, inset 0 3px 0 #ffffff45; }
+.perk.requests small { color: #ffe487; white-space: nowrap; font-size: clamp(11px, 3.3vw, 13px); }
+.perk.requests i { right: calc(50% - 38px); }
 .perk .ic { width: 58px; height: 58px; display: grid; place-content: center; border-radius: 20px; background: #ff4f93; box-shadow: 0 5px 0 #b01f63, inset 0 3px 0 rgba(255, 255, 255, .28); margin-bottom: 5px; }
 .perk .ic svg { width: 34px; height: 34px; }
 .perk > b { position: absolute; top: -9px; left: 50%; translate: -50% 0; padding: 1px 8px 2px; border-radius: 10px; background: var(--gold); color: #5a3300; font-size: 14px; text-shadow: none; }
@@ -722,6 +726,8 @@ h3.row small { color: var(--dim); font-size: 14px; }
 #toasts { position: absolute; left: 0; right: 0; top: calc(var(--top) + 136px); display: grid; justify-items: center; gap: 8px; }
 .toast { padding: 11px 21px; border-radius: 22px; background: rgba(6, 22, 29, .84); font-size: 18px; display: flex; gap: 10px; align-items: center; animation: toast 2.9s forwards; text-align: left; }
 .toast img { height: 27px; }
+.toast.friend-notice { background: #103341; border: 2px solid #5ce1ff; max-width: 94%; overflow-wrap: anywhere; padding-block: 6px; }
+.friend-notice svg { color: #5ce1ff; }
 @keyframes toast { 0% { opacity: 0; transform: translateY(-16px) scale(.85); } 9%, 84% { opacity: 1; transform: none; } 100% { opacity: 0; transform: translateY(-9px); } }
 
 @media (orientation: landscape) and (max-height: 560px) {

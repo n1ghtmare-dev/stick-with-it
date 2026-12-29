@@ -34,6 +34,7 @@ export const newCode = (length = 6) => Array.from({ length }, () => ABC[randomIn
 const alias = (from: string, to: string) => createHash('sha256').update(`${from}>${to}`).digest('hex').slice(0, 12);
 export const dayOf = (ms: number) => Math.floor((ms + 3 * 3600_000) / 86400_000);
 export type DareStep = 'made' | 'open' | 'play' | 'beat';
+export interface FriendNotice { from: string; to: string; at: number; tries: number; next: number }
 interface Data { users: Record<string, User>; duels: number; /** Secret behind the profile keys. */ salt: string; /** Telegram id of the owner. */ admin?: string; /** New players the owner has not been told about yet. */ news: string[]; /** Duels and seconds played per day. */ log: Record<string, { d: number; t: number }>; /** Daily route results by day number. */ days: Record<string, Record<string, Score>>; /** Weekly league: week → player. Closed weeks leave only the podium. */ league: Record<string, Record<string, Racer>>; podium: Podium; /** Challenges: put behind a link, opened, played, beaten. */ dares: Record<DareStep, number> }
 
 export class Store {
@@ -44,7 +45,7 @@ export class Store {
   private keys = new Map<string, string>(); private owners = new Map<string, string>();
   /** An invited newcomer has started to play. */
   onRef: (inviter: string, newcomer: string) => void = () => {};
-  data: Data = { users: {}, duels: 0, days: {}, log: {}, news: [], salt: '', league: {}, podium: { w: 0, top: [] }, dares: { made: 0, open: 0, play: 0, beat: 0 } };
+  data: Data & { notices: FriendNotice[] } = { users: {}, duels: 0, days: {}, log: {}, news: [], notices: [], salt: '', league: {}, podium: { w: 0, top: [] }, dares: { made: 0, open: 0, play: 0, beat: 0 } };
 
   constructor(file: string) {
     this.file = file;
@@ -160,16 +161,19 @@ export class Store {
   ask(from: string, to: string): boolean {
     const { users } = this.data, u = users[to];
     if (!users[from] || !u || from === to || u.friends[from]) return false;
-    const fresh = !u.asks?.[from];
-    (u.asks ??= {})[from] = Date.now();
+    if (u.asks?.[from]) return false;
+    const at = Date.now();
+    (u.asks ??= {})[from] = at;
     const all = Object.entries(u.asks).sort((a, b) => b[1] - a[1]);
     if (all.length > 30) u.asks = Object.fromEntries(all.slice(0, 30));
+    this.data.notices.push({ from, to, at, next: at, tries: 0 });
     this.dirty = true;
-    return fresh;
+    return true;
   }
   asks(id: string): Ask[] {
     const { users } = this.data;
-    return Object.keys(users[id]?.asks ?? {}).filter((f) => users[f]).map((f) => ({ k: this.keyOf(f), look: this.lookOf(f), name: users[f].name, cups: users[f].cups ?? 0 }));
+    return Object.entries(users[id]?.asks ?? {}).filter(([f]) => users[f]).sort((a, b) => b[1] - a[1])
+      .map(([f]) => ({ k: this.keyOf(f), look: this.lookOf(f), name: users[f].name, cups: users[f].cups ?? 0 }));
   }
   /** Settles an offer by its key; returns the other player when they have become friends. */
   answer(id: string, key: string, yes: boolean): string {
@@ -191,6 +195,7 @@ export class Store {
     if (users[id]?.code) this.codes.delete(users[id].code);
     delete users[id];
     this.data.news = this.data.news.filter((n) => n !== id);
+    this.data.notices = this.data.notices.filter(n => n.from !== id && n.to !== id);
     for (const u of Object.values(users)) {
       delete u.friends[id]; delete u.asks?.[id];
       if (u.by === id) delete u.by;

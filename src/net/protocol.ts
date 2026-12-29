@@ -41,7 +41,7 @@ export type ServerMsg = Relay
   /** How many others are looking for a fight right now. */
   | { t: 'seek'; n: number }
   /** sent: the offer is on its way, both: friends now, wants: the rival offers friendship. */
-  | { t: 'pal'; s: 'sent' | 'both' | 'wants'; name: string }
+  | { t: 'pal'; s: 'sent' | 'both' | 'wants'; name: string; /** False for a request unrelated to the current duel. */ rival?: boolean }
   | { t: 'go'; seed: number; round: number; ms: number; score: [number, number] }
   | { t: 'end'; winner: number; score: [number, number]; m: [number, number]; over: boolean; /** The rival has walked out, or their connection never came back. */ quit?: 'left' | 'lost'; /** Random duels: cups after the match and the change, by seat. */ cups?: [number, number]; diff?: [number, number] }
   | { t: 'again' } | { t: 'left' }
