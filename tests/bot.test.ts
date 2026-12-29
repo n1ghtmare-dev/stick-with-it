@@ -122,3 +122,12 @@ test('a personal link is a friend with a present, and the bot passes short news 
   assert.match(calls[3].keyboard, /duel=find/);
   assert.match(calls[4].text, /200 drops/);
 });
+
+test('friendship acceptance is distinct from an offer and links to the friends list', async () => {
+  const { calls, bot } = setup();
+  assert.ok(await bot.note('accepted', '5', 'Аня <b>', true));
+  assert.ok(await bot.note('accepted', '6', 'Bob & Alex', false));
+  assert.match(calls[0].text, /Заявка принята.*Аня &lt;b&gt;/);
+  assert.match(calls[1].text, /Bob &amp; Alex.*accepted your friend request/);
+  assert.match(calls[0].keyboard, /duel=1/);
+});

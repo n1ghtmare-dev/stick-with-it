@@ -25,7 +25,7 @@ const store = new Store(join(dir, 'db.json'));
 
 /* ───────────── bot agent: runs elsewhere because this host cannot reach Telegram ───────────── */
 
-let agent: ServerResponse | null = null, seq = 0;
+let agent: ServerResponse | null = null, supportsAcceptance = false, seq = 0;
 const pending = new Map<number, (ok: boolean) => void>();
 /** Asks the bot to send something and resolves to whether Telegram has accepted it. */
 function ask(m: object, ms: number): Promise<boolean> {
@@ -41,8 +41,8 @@ const challenge = (to: string, from: string, code: string, waiting = false) => a
 // Nobody waits for this one, so the bot may take its time with a bad connection.
 const news = new News(store, (m) => ask({ news: m }, 120_000));
 setInterval(() => void news.tick(!!agent), 3000);
-const notices = new FriendNotices(store, (to, from, ru) => ask({ note: 'pal', to, from, ru }, 120_000));
-setInterval(() => void notices.tick(!!agent), 1000);
+const notices = new FriendNotices(store, (to, from, ru, note) => ask({ note, to, from, ru }, 120_000));
+setInterval(() => void notices.tick(!!agent, Date.now(), !!agent && supportsAcceptance), 1000);
 function isAgent(q: IncomingMessage) {
   const a = Buffer.from(q.headers.authorization ?? ''), b = Buffer.from('Bearer ' + agentKey);
   return !!agentKey && a.length === b.length && timingSafeEqual(a, b);
@@ -107,11 +107,16 @@ const json = (r: ServerResponse, code: number, v: unknown = {}) => { r.writeHead
 
 async function handle(q: IncomingMessage, r: ServerResponse) {
   const u = new URL(q.url ?? '/', 'http://x'), path = u.pathname.replace(/^\/api\/stick/, ''), post = q.method === 'POST';
-  if (path === '/health') return json(r, 200, { ok: true, bot: !!agent, ...rooms.size });
+  if (path === '/health') return json(r, 200, { ok: true, bot: !!agent, friendAccepted: !!agent && supportsAcceptance, ...rooms.size });
 
   if (path === '/agent') {
     if (!isAgent(q)) return json(r, 403);
-    if (!post) { agent?.end(); agent = r; return stream(r, () => { if (agent === r) agent = null; }); }
+    if (!post) {
+      agent?.end(); agent = r;
+      // Old agents only recognise incoming offers, not confirmations.
+      supportsAcceptance = u.searchParams.get('accepted') === '1';
+      return stream(r, () => { if (agent === r) agent = null; });
+    }
     const m = await body(q) as { op: string; id: string; name: string; lang: string; src: string; start?: string; n: number; ok: boolean };
     if (m.op === 'admin' && /^\d{1,16}$/.test(String(m.id))) store.setAdmin(String(m.id));
     if (m.op === 'touch') store.touch(String(m.id), String(m.name), String(m.lang), String(m.src), rooms.inviter(String(m.start ?? '')));
@@ -147,8 +152,9 @@ async function handle(q: IncomingMessage, r: ServerResponse) {
     return json(r, 200, board.view(kind, Number(u.searchParams.get('day')) || 0, String(player(q)?.id ?? ''), u.searchParams.has('f')));
   }
   if (path === '/profile' && !post) {
-    const id = store.byKey(u.searchParams.get('k') ?? '');
-    return id ? json(r, 200, { ...store.profile(id, String(player(q)?.id ?? ''), rooms.isOnline(id)), ...(tapes.has(store.keyOf(id), 'c') ? { tp: true } : {}) }) : json(r, 404);
+    const viewer = String(player(q)?.id ?? ''), key = u.searchParams.get('k') ?? '';
+    const id = key === 'me' ? viewer : store.byKey(key);
+    return id && store.data.users[id] ? json(r, 200, { ...store.profile(id, viewer, rooms.isOnline(id)), ...(tapes.has(store.keyOf(id), 'c') ? { tp: true } : {}) }) : json(r, 404);
   }
   if (path === '/tape' && !post) {
     const k = u.searchParams.get('k') ?? '', slot = u.searchParams.get('s') ?? '', t = store.byKey(k) && isSlot(slot) ? await tapes.read(k, slot) : null;

@@ -28,13 +28,13 @@ const bot = new Bot(env.BOT_TOKEN!, {
   setAdmin: (id) => { admin = id; writeFileSync(stateFile, JSON.stringify({ admin })); void post({ op: 'admin', id }, 6); },
 }, env.ADMIN_CLAIM ?? '');
 
-interface Call { n: number; news?: NewsMsg; note?: 'pal' | 'ref' | 'seek'; to: string; from: string; code: string; waiting: boolean; ru: boolean }
+interface Call { n: number; news?: NewsMsg; note?: 'pal' | 'accepted' | 'ref' | 'seek'; to: string; from: string; code: string; waiting: boolean; ru: boolean }
 async function link() {
   for (;;) {
     try {
       const stop = new AbortController();
       let idle = setTimeout(() => stop.abort(), 20000);
-      const r = await fetch(`${api}/agent`, { headers, signal: stop.signal });
+      const r = await fetch(`${api}/agent?accepted=1`, { headers, signal: stop.signal });
       if (!r.ok || !r.body) throw new Error(`HTTP ${r.status}`);
       console.log('linked');
       let buf = '';
@@ -47,7 +47,7 @@ async function link() {
           if (!line.startsWith('data: ')) continue;
           const c = JSON.parse(line.slice(6)) as Call;
           if (c.news) void bot.news(c.news).then((ok) => { console.log(ok ? 'news sent' : 'news postponed', new Date().toISOString().slice(0, 16)); return post({ op: 'ack', n: c.n, ok }, 3); });
-          else if (c.note) void bot.note(c.note, c.to, c.from, c.ru).then((ok) => post({ op: 'ack', n: c.n, ok }));
+          else if (c.note) void bot.note(c.note, c.to, c.from, c.ru).then((ok) => post({ op: 'ack', n: c.n, ok }, 3));
           else void bot.challenge(c.to, c.from, c.code, c.waiting, c.ru).then((ok) => post({ op: 'ack', n: c.n, ok }));
         }
       }

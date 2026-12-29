@@ -34,7 +34,7 @@ export const newCode = (length = 6) => Array.from({ length }, () => ABC[randomIn
 const alias = (from: string, to: string) => createHash('sha256').update(`${from}>${to}`).digest('hex').slice(0, 12);
 export const dayOf = (ms: number) => Math.floor((ms + 3 * 3600_000) / 86400_000);
 export type DareStep = 'made' | 'open' | 'play' | 'beat';
-export interface FriendNotice { from: string; to: string; at: number; tries: number; next: number }
+export interface FriendNotice { from: string; to: string; at: number; tries: number; next: number; /** Absent on offers saved by earlier versions. */ accepted?: boolean }
 interface Data { users: Record<string, User>; duels: number; /** Secret behind the profile keys. */ salt: string; /** Telegram id of the owner. */ admin?: string; /** New players the owner has not been told about yet. */ news: string[]; /** Duels and seconds played per day. */ log: Record<string, { d: number; t: number }>; /** Daily route results by day number. */ days: Record<string, Record<string, Score>>; /** Weekly league: week → player. Closed weeks leave only the podium. */ league: Record<string, Record<string, Racer>>; podium: Podium; /** Challenges: put behind a link, opened, played, beaten. */ dares: Record<DareStep, number> }
 
 export class Store {
@@ -183,10 +183,13 @@ export class Store {
     this.dirty = true;
     if (!yes || !this.data.users[from]) return '';
     this.befriend(id, from);
+    const at = Date.now();
+    this.data.notices.push({ from: id, to: from, accepted: true, at, next: at, tries: 0 });
     return from;
   }
   unfriend(a: string, b: string) {
     delete this.data.users[a]?.friends[b]; delete this.data.users[b]?.friends[a];
+    this.data.notices = this.data.notices.filter(n => !n.accepted || !((n.to === a && n.from === b) || (n.to === b && n.from === a)));
     this.dirty = true;
   }
   /** Erases a player everywhere, other people's friend lists included. */

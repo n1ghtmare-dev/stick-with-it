@@ -335,7 +335,7 @@ export class Rooms {
     const { store } = this.d, to = key ? store.byKey(key) : c.last ?? '', users = store.data.users;
     if (!c.tg || !to || to === c.id || isGuest(to) || !users[to] || users[c.id]?.friends[to]) return;
     // Both want it: no questions left.
-    if (users[c.id]?.asks?.[to]) { store.befriend(c.id, to); this.united(c.id, to); return; }
+    if (users[c.id]?.asks?.[to]) { store.answer(c.id, store.keyOf(to), true); this.united(c.id, to); return; }
     // From the leaderboard one could write to everybody: a few offers a visit are enough.
     if (key && (c.offers = (c.offers ?? 0) + 1) > 10) { c.conn.send({ t: 'err', e: 'wait' }); return; }
     const fresh = store.ask(c.id, to), here = this.online.get(to);

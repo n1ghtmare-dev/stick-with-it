@@ -157,10 +157,11 @@ export class Bot {
     return !!await this.send(to, text, [[{ text: ru ? '⚔️ В бой' : '⚔️ Fight', web_app: { url: `${GAME}?room=${code}` } }]]);
   }
 
-  /** Short news from the game: a friendship offer, an invited friend who plays, a call to fight. */
-  async note(kind: 'pal' | 'ref' | 'seek', to: string, from: string, ru: boolean): Promise<boolean> {
+  /** Short news from the game, including both sides of a friend request. */
+  async note(kind: 'pal' | 'accepted' | 'ref' | 'seek', to: string, from: string, ru: boolean): Promise<boolean> {
     const n = `<b>${esc(from)}</b>`, [text, button, page] = {
-      pal: ru ? [`🤝 ${n} хочет дружить после вашей дуэли!`, '🤝 Ответить', '?duel=1'] : [`🤝 ${n} wants to be friends after your duel!`, '🤝 Answer', '?duel=1'],
+      pal: ru ? [`🤝 ${n} хочет дружить!`, '🤝 Ответить', '?duel=1'] : [`🤝 ${n} wants to be friends!`, '🤝 Answer', '?duel=1'],
+      accepted: ru ? [`🤝 Заявка принята! ${n} теперь в списке твоих друзей.\n\nКак насчёт дуэли?`, '⚔️ К дуэлям', '?duel=1'] : [`🤝 ${n} accepted your friend request!\n\nChallenge your new friend to a duel.`, '⚔️ Duels', '?duel=1'],
       ref: ru ? [`🎁 ${n} уже в игре! Сундук и 200 капель ждут тебя.`, '🎁 Забрать', '?gift=1'] : [`🎁 ${n} is in the game! A chest and 200 drops are waiting for you.`, '🎁 Collect', '?gift=1'],
       seek: ru ? [`⚔️ ${n} прямо сейчас ищет соперника.`, '⚔️ В бой', '?duel=find'] : [`⚔️ ${n} is looking for a rival right now.`, '⚔️ Fight', '?duel=find'],
     }[kind];
