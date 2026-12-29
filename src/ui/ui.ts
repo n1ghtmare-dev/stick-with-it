@@ -326,7 +326,7 @@ export class UI {
         <button class="perk chest pop" data-a="box"><img src="${art('chest')}" alt=""><i id="pocket"></i><small>${this.t('Сундуки', 'Chests')}</small></button>
       </div>
       <div class="menu">
-        <button class="btn pink big play pop" data-a="duel" id="dz">${I.swords}<span>${this.t('Играть в дуэль', 'Play a duel')}<small></small></span></button>
+        <button class="btn pink big play pop" data-a="duel" id="dz">${I.swords}<span>${this.t('Играть в дуэль', 'Play a duel')}<small></small></span>${I.next}</button>
         <div class="modes">
           ${r ? `<button class="btn blue pop" data-a="again">${held ? I.play : I.again}<span>${held ? this.t('Дальше', 'Resume') : this.t('Ещё раз', 'Again')}<small ${held ? '' : 'id="target"'}>${held ? held.m + this.t(' м', ' m') : this.goal(r)}</small></span></button>` :
             `<button class="btn blue pop" style="animation-delay:.05s" data-a="play">${I.play}<span>${this.t('Уровень', 'Level')}<small>${next + 1} ${this.t('из', 'of')} ${LEVELS.length}</small></span></button>`}
