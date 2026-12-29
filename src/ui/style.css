@@ -153,6 +153,7 @@ svg .f { fill: currentColor; stroke: none; }
 /* A climb that waits: go on, or start anew. */
 .again { display: grid; grid-template-columns: 1fr auto; gap: var(--gap); }
 .modes small { font-size: 14px; margin-top: 2px; white-space: nowrap; }
+.modes #target { font-size: clamp(11px, 3.2vw, 14px); white-space: normal; text-wrap: balance; }
 /* Secondary places: quiet, equal, as wide as everything above. */
 .dock { display: grid; grid-template-columns: repeat(5, 1fr); padding: 5px; border-radius: var(--r-l); background: rgba(9, 31, 39, .78); }
 .dock button { display: grid; justify-items: center; align-content: center; gap: 4px; min-height: 58px; border-radius: 17px; color: #d3e8ea; font-size: clamp(11px, 3.15vw, 12.5px); line-height: 1; transition: transform .16s var(--spring), background .15s; }

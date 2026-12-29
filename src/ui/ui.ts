@@ -275,7 +275,7 @@ export class UI {
 
   private goal(r: Result) {
     const target = nextTarget(r.board, r.best);
-    return target.place ? this.t(`${target.metres} м → ${target.place}-е место`, `${target.metres} m → #${target.place}`)
+    return target.place ? this.t(`${target.metres} м → №${target.place}`, `${target.metres} m → #${target.place}`)
       : this.t(`Цель · ${target.metres} м`, `Target · ${target.metres} m`);
   }
 
@@ -326,10 +326,9 @@ export class UI {
         <button class="perk chest pop" data-a="box"><img src="${art('chest')}" alt=""><i id="pocket"></i><small>${this.t('Сундуки', 'Chests')}</small></button>
       </div>
       <div class="menu">
-        ${r ? `<button class="btn blue big play pop" data-a="again">${held ? I.play : I.again}<span>${held ? this.t('Продолжить', 'Resume') : this.t('Ещё раз', 'Again')}<small ${held ? '' : 'id="target"'}>${held ? held.m + this.t(' м', ' m') : this.goal(r)}</small></span></button>` :
-          `<button class="btn pink big play pop" data-a="duel" id="dz">${I.swords}<span>${this.t('Дуэль', 'Duel')}<small></small></span></button>`}
+        <button class="btn pink big play pop" data-a="duel" id="dz">${I.swords}<span>${this.t('Играть в дуэль', 'Play a duel')}<small></small></span></button>
         <div class="modes">
-          ${r ? `<button class="btn pink pop" data-a="duel" id="dz">${I.swords}<span>${this.t('Дуэль', 'Duel')}<small></small></span></button>` :
+          ${r ? `<button class="btn blue pop" data-a="again">${held ? I.play : I.again}<span>${held ? this.t('Дальше', 'Resume') : this.t('Ещё раз', 'Again')}<small ${held ? '' : 'id="target"'}>${held ? held.m + this.t(' м', ' m') : this.goal(r)}</small></span></button>` :
             `<button class="btn blue pop" style="animation-delay:.05s" data-a="play">${I.play}<span>${this.t('Уровень', 'Level')}<small>${next + 1} ${this.t('из', 'of')} ${LEVELS.length}</small></span></button>`}
           <button class="btn pop" style="animation-delay:.1s" data-a="climb">${I.up}<span>${this.t('Подъём', 'Climb')}${heldRun(false) || heldRun(true) ? `<small class="held">${this.t('продолжить', 'continue')}</small>` : `<small>${save.climb ? save.climb + this.t(' м', ' m') : this.t('на рекорд', 'endless')}</small>`}</span></button>
           <button class="btn pop" style="animation-delay:.15s" data-a="free">${I.globe}<span>${this.t('Мир', 'World')}<small>${this.t('свободный', 'free roam')}</small></span></button>
@@ -386,7 +385,7 @@ export class UI {
   /** Somebody is looking for a fight: the menu and the lobby say so. */
   private radar() {
     const b = document.getElementById('dz'), n = this.seekers;
-    if (b) { b.classList.toggle('hot', n > 0); b.querySelector('small')!.textContent = n ? this.t('ищут бой!', 'rival waits!') : save.cups ? rankName(save.cups, this.lang === 'ru') : this.t('онлайн', 'online'); }
+    if (b) { b.classList.toggle('hot', n > 0); b.querySelector('small')!.textContent = n ? this.t('Соперник уже ждёт!', 'A rival is waiting!') : save.cups ? rankName(save.cups, this.lang === 'ru') : this.t('1 на 1 онлайн', '1 vs 1 online'); }
     const l = document.getElementById('near');
     if (l) l.textContent = n ? this.t(`ищут бой прямо сейчас: ${n}`, `looking for a fight now: ${n}`) : this.t('случайный игрок, на кубки', 'a random player, for cups');
     document.querySelector('[data-a=find]')?.classList.toggle('hot', n > 0);
