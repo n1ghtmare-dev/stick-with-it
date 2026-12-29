@@ -77,6 +77,79 @@ svg .f { fill: currentColor; stroke: none; }
 .modes .btn { flex-direction: column; gap: 7px; min-height: 106px; padding: 13px 4px 12px; font-size: 18px; }
 .modes svg { width: 32px; height: 32px; }
 .modes small.held { color: #ffe9a0; opacity: 1; }
+/* The result lives on the home screen. Leave the centre free for the droplet. */
+.screen.results { overflow-y: auto; touch-action: pan-y; pointer-events: auto; }
+.results .bar { max-width: 400px; }
+.wordmark { margin-left: auto; color: #75ddff; text-shadow: 0 2px #11588e; white-space: nowrap; }
+.summary { flex: none; width: min(100%, 400px); margin: clamp(12px, 3vh, 30px) 0 16px; border-radius: 26px; background: #0c2731ed; box-shadow: inset 0 1px #ffffff42, 0 6px #071f27, 0 14px 28px #06171f55; }
+.standing { display: flex; align-items: center; gap: clamp(8px, 3vw, 16px); width: 100%; padding: 16px; border-radius: 26px; text-align: left; background: radial-gradient(circle at 12% 50%, #ffd25733, transparent 38%), linear-gradient(110deg, #287c892e, #2889ae36); }
+.standing:active { background-color: #ffffff14; }
+.medal { display: grid; place-items: center; flex: none; width: clamp(54px, 17vw, 76px); aspect-ratio: 1; border-radius: 50%; color: #9c460c; background: linear-gradient(145deg, #fff4a8, #ffae21); box-shadow: inset 0 0 0 3px #ffe690, inset 0 5px 0 #e99e2a, 0 5px #bb6013, 0 9px 16px #001c244f; transform: rotate(-10deg); }
+.medal svg { width: 76%; height: 76%; stroke-width: 2; }
+.standing-copy { flex: 1; display: grid; gap: 3px; color: #a9eaff; font-size: 15px; }
+.standing-copy strong { color: var(--gold); font-size: clamp(24px, 7.6vw, 34px); line-height: 1.07; text-shadow: 0 2px #783c15; }
+.standing-copy strong small { font-size: 16px; color: white; text-shadow: none; white-space: nowrap; }
+.standing-copy span:last-child { color: var(--text); font-size: 14px; }
+.last-run { display: flex; align-items: center; padding: 5px 12px 6px; gap: 4px; font-size: 15px; }
+.last-run b { color: var(--gold); }
+.last-run img { width: 20px; margin-left: 4px; }
+.last-run button { display: flex; align-items: center; gap: 5px; background: var(--teal); border-radius: 15px; min-height: 38px; padding: 0 10px; }
+.last-run button:first-of-type { margin-left: auto; }
+.last-run svg { width: 19px; }
+.results ~ #toasts { top: calc(var(--top) + 10px); }
+.results > .grow { position: relative; width: 100%; }
+.screen.results .congrats { position: absolute; z-index: 1; pointer-events: none; inset: 52% 0 auto; translate: 0 -50%; text-align: center; transform: rotate(-4deg); animation: salute 2.45s both; filter: drop-shadow(0 5px 0 #09232c) drop-shadow(0 7px 10px #09232ca8); }
+#ui:has(#call[hidden]) .results .summary { position: relative; z-index: 1; }
+#ui:has(#call:not([hidden])) .congrats { visibility: hidden; }
+.teach .aim-note { display: block; margin-top: 5px; font-size: 16px; color: var(--gold); }
+.congrats b { display: block; font-size: min(10vw, 6vh, 46px); line-height: 1.15; color: var(--gold); -webkit-text-stroke: 7px #09232c; paint-order: stroke fill; }
+.congrats span { display: inline-block; font-size: min(6.6vw, 4vh, 30px); padding: 3px 17px; border-radius: 20px; background: #09232c; }
+@keyframes salute {
+  0% { opacity: 0; transform: translateY(28px) scale(.5) rotate(7deg); }
+  13% { opacity: 1; transform: scale(1.09) rotate(-6deg); }
+  22%, 80% { opacity: 1; transform: scale(1) rotate(-4deg); }
+  100% { opacity: 0; transform: translateY(-30px) scale(.9); }
+}
+@keyframes medal-hop {
+  0% { transform: scale(.65) rotate(-25deg); }
+  35% { transform: translateY(-10px) scale(1.18) rotate(10deg); }
+  70% { transform: scale(.95) rotate(-14deg); }
+}
+@keyframes rank-stamp { from { opacity: 0; transform: scale(1.4); } }
+@keyframes quiet-salute { 0%, 85% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  .awarded .medal { animation: medal-hop .66s ease-out; }
+  .awarded strong { animation: rank-stamp .36s .08s backwards var(--spring); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .screen.results .congrats { animation-name: quiet-salute; }
+  .results .pop { animation: none; }
+}
+@media (max-width: 370px) {
+  .last-run { font-size: 13px; padding-inline: 8px; }
+  .last-run button { padding-inline: 6px; }
+  .wordmark { font-size: 14px; }
+}
+@media (max-height: 740px) {
+  .results { --row: 13px; --gap: 8px; padding-block: calc(var(--top) + 7px) calc(var(--bottom) + 10px); }
+  .results .summary { margin: 8px 0 12px; }
+  .results .standing { padding: 9px 14px; }
+  .results .medal { width: 56px; }
+  .results .modes .btn { min-height: 76px; gap: 2px; padding-block: 6px; }
+  .results .modes svg { width: 24px; height: 24px; }
+  .results .btn.play { min-height: 58px; font-size: 22px; }
+  .results .perk img { width: 54px; }
+  .results .perk .ic { width: 42px; height: 42px; }
+  .results .dock button { min-height: 46px; }
+}
+@media (orientation: landscape) and (max-height: 560px) {
+  .results .bar { max-width: 660px; }
+  .results .wordmark { display: none; }
+  .results .summary { display: flex; max-width: 660px; width: 100%; margin-top: 20px; }
+  .results .last-run { flex: none; }
+  .results .standing { padding-block: 5px; }
+  .results .standing-copy strong { font-size: 22px; }
+}
 /* A climb that waits: go on, or start anew. */
 .again { display: grid; grid-template-columns: 1fr auto; gap: var(--gap); }
 .modes small { font-size: 14px; margin-top: 2px; white-space: nowrap; }

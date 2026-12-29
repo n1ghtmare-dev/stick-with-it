@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { Board } from '../server/board.ts';
 import { Store } from '../server/store.ts';
+import { nextTarget } from '../src/ui/standing.ts';
 
 const DAY = 20800, T = DAY * 86400000 + 3600000;
 function setup() {
@@ -21,7 +22,35 @@ test('best results are ranked, ties go to the first', () => {
   const v = b.view('day', DAY, '1', false);
   assert.deepEqual(v.top.map((r) => [r.n, r.name, r.v]), [[1, 'Боря', 150], [2, 'Вика', 150], [3, 'Аня', 100]]);
   assert.deepEqual([v.me?.n, v.total], [3, 3]);
+  assert.deepEqual(nextTarget(v, 100), { metres: 151, place: 1 });
   assert.equal(b.view('climb', DAY, '1', false).me?.v, 100);
+});
+
+test('one metre enters the daily board, a tie needs another metre and a weaker retry keeps the best', () => {
+  const { b, play } = setup();
+  assert.equal(play(1, 0), false);
+  assert.equal(b.view('day', DAY, '1', false).me, null);
+  assert.ok(play(2, 1));
+  assert.ok(play(1, 1, 60, DAY, T + 1000));
+  const v = b.view('day', DAY, '1', false);
+  assert.equal(v.me?.n, 2);
+  assert.deepEqual(nextTarget(v, 1), { metres: 2, place: 1 });
+  assert.ok(play(1, 2));
+  assert.ok(play(1, 1));
+  const won = b.view('day', DAY, '1', false);
+  assert.equal(won.me?.n, 1);
+  assert.equal(won.me?.v, 2);
+  assert.deepEqual(nextTarget(won, 2), { metres: 3, place: 0 });
+});
+
+test('no invented opponent when offline, below the visible board or ahead locally', () => {
+  const { b, play } = setup();
+  play(1, 10); play(2, 12);
+  const v = b.view('day', DAY, '1', false);
+  assert.deepEqual(nextTarget(v, 10), { metres: 13, place: 1 });
+  assert.deepEqual(nextTarget({ ...v, top: [] }, 10), { metres: 11, place: 0 });
+  assert.deepEqual(nextTarget(v, 20), { metres: 21, place: 0 });
+  assert.deepEqual(nextTarget(null, 5), { metres: 6, place: 0 });
 });
 
 test('the daily board starts empty every day and free climbs stay out of it', () => {

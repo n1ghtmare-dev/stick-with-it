@@ -240,6 +240,29 @@ export class Party {
     if (n > 1) this.add(this.word('×' + n, n >= 10 ? '#ff7bf2' : n >= 5 ? '#ff8a4c' : '#ffd257'), clamp(at.x, 70, w - 70), Math.max(60, at.y - 70), { s0: 60, s1: 130 + p * 12, s2: 100, vy: -46, T: 0.9 });
     this.wake();
   }
+  /** Two side cannons leave the place and the retry button readable. */
+  podium(x: number, y: number, top: boolean) {
+    if (calm) return;
+    this.resize();
+    this.add(this.wave('#ffe696'), x, y, { s0: 36, s1: 160, s2: 320, fade: true, add: true, T: 0.65 });
+    const colors = ['#ffd257', '#ff639f', '#73eaff', '#a8ff86', '#fff6b0'];
+    const burst = (side: number) => {
+      const speed = Math.min(this.w, 520), h = Math.min(this.h, 900);
+      for (let i = 0; i < 32; i++) {
+        const star = i % 8 === 0;
+        this.add(star ? this.pic('star') : this.scrap(any(colors)), side > 0 ? 0 : this.w, h * 0.58, {
+          vx: side * speed * rnd(0.08, 0.65), vy: -h * rnd(0.65, 1.35), g: h * 1.65,
+          vr: rnd(-10, 10), s0: 4, s1: star ? 25 : rnd(9, 17), s2: 6, T: rnd(1.3, 2.1), sway: 10,
+        });
+      }
+    };
+    for (const side of [-1, 1]) {
+      burst(side);
+      if (top) this.later(340, () => burst(side));
+    }
+    this.wake();
+  }
+
   /** A small feast for a purchase. */
   cheer(x: number, y: number, color: string) {
     this.resize();
