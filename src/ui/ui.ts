@@ -7,7 +7,7 @@ import { TWISTS } from '../game/tower.ts';
 import { closeRun, loadBoard, loadPasses, loadProfile, loadTape, openRun, sendPass } from '../net/board.ts';
 import { loadDare, markDare, sendDare } from '../net/dare.ts';
 import { Link } from '../net/link.ts';
-import { BOT_LOSS, BOT_WIN, PROTOCOL } from '../net/protocol.ts';
+import { PROTOCOL } from '../net/protocol.ts';
 import type { Ask, BoardKind, BoardRow, BoardView, ClientMsg, Friend, Look, PassRow, LeagueView, Player, Profile, Refs, ServerMsg, Won } from '../net/protocol.ts';
 import { Practice } from '../net/practice.ts';
 import { TIERS, heightOf, rankName, rankOf } from '../net/rank.ts';
@@ -109,7 +109,6 @@ export class UI {
   private asks: Ask[] = [];
   /** Since when a random rival is being looked for, ms; 0 when not. */
   private seeking = 0; private seekers = 0; private nudged = 0;
-  private peopleOnly = false;
   /** Fight against the bot, refereed on the phone. */
   private spar: Practice | null = null;
   /** Friendship with the last rival. */
@@ -875,7 +874,7 @@ export class UI {
 
   /** The living blob of another player in the fitting room, with rank, records and everything worn. */
   private who(k: string, name: string, look: Look | undefined, back: () => void, scroll = 0) {
-    const [skin, hat, trail] = look ?? ['drop', '', ''], ru = this.lang === 'ru', acts: Record<string, () => void> = { back };
+    const [skin, hat, trail] = look ?? ['drop', '', ''], ru = this.lang === 'ru', acts: Record<string, () => void> = { back, road: () => this.road(() => this.who(k, name, look, back)) };
     if (this.g.mode !== 'menu') this.g.playMenu();
     const things = ([['skin', skin], ['hat', hat], ['trail', trail]] as [Shelf, string][]).map(([shelf, id]) => {
       const w = WARES.find((q) => q.shelf === shelf && q.id === id);
@@ -893,7 +892,7 @@ export class UI {
     if (scroll) pane.scrollTop = scroll;
     const local: Profile = { k, name, look: [skin, hat, trail], me: true, fr: false, cups: save.cups, peak: save.peak, place: 0,
       climb: save.climb, wins: save.stat.duel ?? 0, lv: save.lv.filter(l => l?.[0] & 1).length, stars: totalStars() };
-    const fetchProfile = k === 'me' && !initData() ? Promise.resolve(null) : loadProfile(k);
+    const fetchProfile = k === 'me' && !initData() ? Promise.resolve(null) : loadProfile(k, this.lang);
     void fetchProfile.then((p) => { if (!box.isConnected) return;
       if (k === 'me' && p?.me) this.screen.querySelector('.bar h2')!.textContent = p.name;
       this.portfolio(k === 'me' ? (p?.me ? { ...p, lv: local.lv, stars: local.stars } : local) : p, ru);
@@ -908,7 +907,7 @@ export class UI {
     const $ = (id: string) => document.getElementById(id)!, acts = this.actions;
     if (!p) { $('wr').outerHTML = `<p class="note">${this.t('Нет связи с сервером', 'No connection')}</p>`; $('ws').remove(); $('wb').innerHTML = ''; return; }
     const q = rankOf(p.cups), unit = this.t(' м', ' m');
-    $('wr').outerHTML = `<div class="meter pop"><span class="em">${badge(p.cups)}</span><div><b>${rankName(p.cups, ru)}</b><div class="prog"><i style="width:${q.p * 100}%"></i></div><small>${CUP}<em data-n="${p.cups}"></em>${heightOf(p.peak) > heightOf(p.cups) ? ` · ${this.t('лучший', 'best')}: ${rankName(p.peak, ru)}` : ''}</small></div>${p.place ? `<strong class="${p.place < 4 ? 'new' : ''}">№${p.place}</strong>` : ''}</div>`;
+    $('wr').outerHTML = `<button class="meter pop" data-a="road"><span class="em">${badge(p.cups)}</span><div><b>${rankName(p.cups, ru)}</b><div class="prog"><i style="width:${q.p * 100}%"></i></div><small>${CUP}<em data-n="${p.cups}"></em>${heightOf(p.peak) > heightOf(p.cups) ? ` · ${this.t('лучший', 'best')}: ${rankName(p.peak, ru)}` : ''}</small></div>${p.place ? `<strong class="${p.place < 4 ? 'new' : ''}">№${p.place}</strong>` : ''}</button>`;
     $('ws').innerHTML = ([[I.up, p.climb, unit, 'подъём', 'climb'], [I.swords, p.wins, '', 'победы', 'wins'], [I.play, p.lv, `/${LEVELS.length}`, 'уровни', 'levels'], [I.star, p.stars, `/${LEVELS.length * 3}`, 'звёзды', 'stars']] as const).map(([icon, n, u, a, b], i) => `<span class="pop ${!i && p.tp ? 'film' : ''}" ${!i && p.tp ? 'role="button" data-a="film"' : ''} style="animation-delay:${i * 0.05}s">${!i && p.tp ? I.play : icon}<b><em data-n="${n}"></em><u>${u}</u></b><small>${this.t(a, b)}</small></span>`).join('');
     const tag = [p.on ? `<i class="dot on"></i>${this.t('в игре', 'online')}` : '', p.me ? this.t('это ты', 'this is you') : p.fr ? this.t('друг', 'friend') : '', p.vs && p.vs[0] + p.vs[1] ? `${this.t('ваш счёт', 'your score')} <b>${p.vs[0]} : ${p.vs[1]}</b>` : ''].filter(Boolean).join(' · ');
     $('wt').innerHTML = tag; $('wt').hidden = !tag;
@@ -1119,15 +1118,13 @@ export class UI {
     if (this.g.mode !== 'menu') this.g.playMenu();
     guardClose(false);
     if (!this.seeking) this.seeking = performance.now();
-    this.link.send({ t: 'seek', on: true, bots: !this.peopleOnly });
+    this.link.send({ t: 'seek', on: true, bots: true });
     this.show(`<div class="search"><div class="sonar"><i></i><i></i><i></i>${this.portrait(save.skin, save.hat, 'happy')}</div>
       <h2>${this.t('Ищем соперника', 'Looking for a rival')}</h2><p class="clock">0:00</p>
-      <button class="item bell" data-a="people" role="switch" aria-checked="${this.peopleOnly}">${I.crew}<div>${this.t('Только игроки', 'Players only')}<small>${this.peopleOnly ? this.t('Ждём игрока без ограничения времени', 'Wait for a player as long as it takes') : this.t('Сейчас включён быстрый подбор', 'Quick matchmaking is on')}</small></div><span class="sw ${this.peopleOnly ? 'on' : ''}"></span></button>
       <button class="btn" data-a="bot" id="bot" hidden>${I.play}<span>${this.t('Разминка без кубков', 'Unranked warm-up')}<small>${this.t('поиск продолжится', 'the search continues')}</small></span></button>
       ${this.me.tg ? `<button class="item bell" data-a="bell" role="switch" aria-checked="${this.me.bell}">${I.bell}<div>${this.t('Звать в бой', 'Call me to fight')}<small>${this.t('Уведомлять в Telegram, когда кто-то ищет бой', 'Notify me on Telegram when someone is looking for a duel')}</small></div><span class="sw ${this.me.bell ? 'on' : ''}"></span></button>` : ''}
       <button class="btn teal" data-a="back">${this.t('Отмена', 'Cancel')}</button></div>`, 'solid center', {
       back, bot: () => this.sparring(),
-      people: () => { this.peopleOnly = !this.peopleOnly; this.seek(); },
       bell: () => { this.me.bell = !this.me.bell; this.link.send({ t: 'bell', on: this.me.bell }); if (this.me.bell) askToWrite(); this.screen.querySelector('[data-a=bell] .sw')!.classList.toggle('on', this.me.bell); this.screen.querySelector('[data-a=bell]')!.setAttribute('aria-checked', String(this.me.bell)); },
     }, back);
     this.view = 'seek';
@@ -1137,7 +1134,7 @@ export class UI {
       if (!c) return;
       c.textContent = this.link.online ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : this.t('Подключаемся…', 'Connecting…');
       const b = document.getElementById('bot')!;
-      if (s >= (this.peopleOnly ? 7 : 12) && b.hidden) { b.hidden = false; b.classList.add('pop'); }
+      if (s >= 12 && b.hidden) { b.hidden = false; b.classList.add('pop'); }
       if (beat++ % 2 === 0) { sound.play('ping'); haptic('soft'); }
     };
     tick(); this.count = window.setInterval(tick, 1000);
@@ -1219,7 +1216,7 @@ export class UI {
         this.friends = m.friends; this.asks = m.asks;
         if (this.view === 'who') this.inbox();
         // The server has forgotten the search together with the lost connection.
-        if (this.seeking) this.link.send({ t: 'seek', on: true, bots: !this.peopleOnly });
+        if (this.seeking) this.link.send({ t: 'seek', on: true, bots: true });
         if (this.view === 'lobby') this.lobby(); else if (this.view === 'crew') this.crew(this.backTo!); else if (this.view === 'menu') { this.pocket(); this.radar(); }
         break;
       }
@@ -1331,7 +1328,7 @@ export class UI {
   }
   /** Two rivals slam into the screen before the first round. */
   private meeting(me: Player, foe: Player, ms: number) {
-    const half = (p: Player, cls: string) => `<div class="side ${cls}">${this.portrait(p.skin, p.hat, 'happy')}<b class="nm"></b>${p.tg || p.bot ? `<span>${badge(p.cups ?? 0)}${rankName(p.cups ?? 0, this.lang === 'ru')}</span>` : ''}${p.bot ? `<small>${this.t('Соперник с ИИ', 'AI opponent')}${me.tg ? ` · +${BOT_WIN} / −${BOT_LOSS} 🏆` : ''}</small>` : ''}</div>`;
+    const half = (p: Player, cls: string) => `<div class="side ${cls}">${this.portrait(p.skin, p.hat, 'happy')}<b class="nm"></b>${p.tg ? `<span>${badge(p.cups ?? 0)}${rankName(p.cups ?? 0, this.lang === 'ru')}</span>` : ''}</div>`;
     return `<div class="meet" style="--T:${ms}ms">${half(me, 'l')}<i>VS</i>${half(foe, 'r')}</div>`;
   }
   private portrait(skin: string, hat: string, mood: 'happy' | 'sad') {
@@ -1377,7 +1374,6 @@ export class UI {
       return;
     }
     const r = this.room!, spar = !!this.spar, was = save.cups;
-    if (rival.bot) rival.bot.vs[win ? 0 : 1]++;
     const full = spar ? (win ? 10 : 3) : r.rnd ? (win ? 40 : 10) : win ? 30 : 8;
     if (m.cups) { save.cups = m.cups[u]; if (heightOf(save.cups) > heightOf(was)) this.pending.push(...rankGifts(Math.max(save.peak, save.cups))); }
     // Duels never end, and a friend may lose on purpose, so they pay through the jar of the day.
@@ -1388,9 +1384,7 @@ export class UI {
     // The rival may leave before the panel is up, and the world with it: remember the looks now.
     const his = this.g.rival?.skin ?? SKINS[2];
     this.ending = true;
-    const result = () => {
-      if (!this.ending) return;
-      this.ending = false;
+    const renderEnd = (first: boolean) => {
       if (this.room && !this.room.over) return;
       const back = () => { this.quitDuel(); this.lobby(); }, acts: Record<string, () => void> = {
         back, again: () => {
@@ -1399,7 +1393,7 @@ export class UI {
           this.party.blaze(false); clearInterval(this.heart);
           const b = this.screen.querySelector<HTMLButtonElement>('[data-a=again]')!;
           b.disabled = true; b.classList.remove('lit'); b.classList.add('wait');
-          b.textContent = this.called || rival.bot ? this.t('Погнали!', 'Here we go!') : this.t('Ждём ответа…', 'Waiting for an answer…');
+          b.textContent = this.called ? this.t('Погнали!', 'Here we go!') : this.t('Ждём ответа…', 'Waiting for an answer…');
           sound.play(this.called ? 'fire' : 'ignite'); haptic('heavy');
         },
         story: () => this.story({ top: this.t('Победа в дуэли', 'Duel won'), big: `${m.score[u]} : ${m.score[1 - u]}`, ask: this.t('Кто следующий?', 'Who is next?'), caption: this.t('Кто следующий? ⚔️', 'Who is next? ⚔️') }),
@@ -1412,52 +1406,43 @@ export class UI {
       const brag = `<button class="btn" data-a="share">${I.send}${this.t('Похвастаться', 'Share')}</button>`, leave = `<button class="btn teal" data-a="back">${this.t('Выйти', 'Leave')}</button>`;
       // Strangers may become friends; those who already are, and guests, get the usual buttons.
       const maybe = r.rnd && !r.fr && rival.tg && this.me.tg;
-      if (rival.bot) acts.scout = () => this.scout(rival, m.m[1 - u]);
+      if (rival.k) acts.profile = () => this.who(rival.k!, rival.name, [rival.skin, rival.hat, rival.trail ?? ''], () => renderEnd(false));
       this.show(`<div class="panel split over"><h2 id="title"></h2>
         <div class="ring"><div class="who" id="f0">${face(this.g.skin(), this.hatIcon(save.hat), win ? 'happy' : 'sad')}<small></small></div><div class="mid"><div class="huge">${m.score[u]}:${m.score[1 - u]}</div><span class="chip">${GEM}+${prize}</span></div><div class="who ${m.quit ? 'bye' : ''}" id="f1">${face(his, this.hatIcon(rival.hat), win ? 'sad' : 'happy')}<small></small></div></div>
         ${fled ? `<p class="note">${m.quit === 'lost' ? this.t('У соперника пропала связь', 'Your rival lost the connection') : this.t('Соперник покинул бой', 'Your rival has left the fight')}</p>` : ''}
-        ${m.cups ? this.meter(was, m.diff![u]) : ''}
+        ${m.cups ? this.meter(first ? was : save.cups, first ? m.diff![u] : 0) : ''}
         ${spar || (r.rnd && !m.cups) ? `<p class="note">${spar ? this.t('Тренировка, без кубков', 'Training, no cups') : this.t('Этот бой был без кубков', 'No cups for this one')}</p>` : ''}
         ${prize < full ? `<p class="note">${this.t('Копилка полна, идёт каждая пятая капля', 'The jar is full, every fifth drop counts')}</p>` : ''}
-        ${rival.bot ? `<button class="scout" data-a="scout">${I.swords}${this.t('Профиль соперника', 'Rival profile')} ›</button>` :
-          `<div class="emotes">${set.map((i) => `<button data-a="e${i}" aria-label="${this.t(EMOS[i].ru, EMOS[i].en)}">${EMOS[i].e}</button>`).join('')}</div><p class="fresh">${this.t('новые через', 'new ones in')} ${hours(setLeft(Date.now()), this.lang === 'ru')}</p>`}
+        ${rival.k ? `<button class="scout" data-a="profile">${this.mini([rival.skin, rival.hat, rival.trail ?? ''])}${this.t('Профиль соперника', 'Rival profile')} ›</button>` : ''}
+        <div class="emotes">${set.map((i) => `<button data-a="e${i}" aria-label="${this.t(EMOS[i].ru, EMOS[i].en)}">${EMOS[i].e}</button>`).join('')}</div><p class="fresh">${this.t('новые через', 'new ones in')} ${hours(setLeft(Date.now()), this.lang === 'ru')}</p>
         ${this.room ? `<button class="btn blue big rematch" data-a="again"><span>${I.again}<em>${this.t('Реванш', 'Rematch')}</em></span></button>` : ''}
         ${maybe ? `<button class="btn pink" data-a="pal" id="pal"></button>` : win && !spar ? this.storyButton() : ''}
         <div class="pair">${r.rnd || spar ? `<button class="btn" data-a="find">${I.swords}${this.t('Другой соперник', 'New rival')}</button>` : brag}${leave}</div></div>`, 'shade center', acts, back);
       document.querySelector('#f0 small')!.textContent = this.t('Ты', 'You');
       document.querySelector('#f1 small')!.textContent = rival.name;
-      if (rival.bot) document.getElementById('f1')!.dataset.a = 'scout';
-      this.view = 'end'; this.won = win; this.foe = rival.name; this.asked = false;
-      this.combo.forEach((c) => { c.n = 0; });
+      if (rival.k) document.getElementById('f1')!.dataset.a = 'profile';
+      this.view = 'end'; this.won = win; this.foe = rival.name;
+      if (first) {
+        this.asked = false;
+        this.combo.forEach((c) => { c.n = 0; });
+      }
       this.title(); this.palButton();
-      if (m.cups) this.climbMeter(was, save.cups);
+      if (first && m.cups) this.climbMeter(was, save.cups);
       // The rival may have been faster than this very screen.
       if (this.called) this.ignite();
-      this.nextCall();
-      this.presents([]);
-      this.achievements();
-      if (!spar) setTimeout(askToWrite, 1500);
+      if (first) {
+        this.nextCall();
+        this.presents([]);
+        this.achievements();
+        if (!spar) setTimeout(askToWrite, 1500);
+      }
+    };
+    const result = () => {
+      if (!this.ending) return;
+      this.ending = false;
+      renderEnd(true);
     };
     if (fled) this.escape(face(his, this.hatIcon(rival.hat), 'sad'), rival.name, m.quit === 'lost', result); else setTimeout(result, 1300);
-  }
-  private scout(p: Player, metres: number) {
-    if (!p.bot || this.screen.querySelector('.dlg')) return;
-    const dlg = document.createElement('div'), back = this.backTo, cups = p.cups ?? 0;
-    const tip = {
-      swift: this.t('Быстро прыгает с места. Подлови на приземлении!', 'Quick off the mark. Catch them as they land!'),
-      precise: this.t('Долго целится. Сбей с опоры до прыжка!', 'Takes time to aim. Bump them off before takeoff!'),
-      ink: this.t('Любит кляксы. Собирай капли первым!', 'Loves ink. Grab the drops first!'),
-      bold: this.t('Рискует на дальних прыжках. Держись ближе к центру!', 'Takes risky long jumps. Stay near the centre!'),
-    }[p.bot.style];
-    dlg.className = 'screen shade center dlg';
-    dlg.innerHTML = `<div class="panel dossier">${this.portrait(p.skin, p.hat, 'happy')}<h2>${esc(p.name)}</h2>
-      <span class="chip">${rankName(cups, this.lang === 'ru')}</span>
-      <div class="pair"><div>${this.t('Ваш счёт', 'Head-to-head')}<b>${p.bot.vs.join(' : ')}</b></div><div>${this.t('Последний раунд', 'Last round')}<b>${metres} ${this.t('м', 'm')}</b></div></div>
-      <p>${tip}</p><button class="btn teal" data-a="dismiss">${this.t('К результатам', 'Back to results')}</button></div>`;
-    const close = () => { dlg.remove(); this.backTo = back; setBack(back); };
-    this.actions.set('dismiss', close);
-    this.screen.append(dlg);
-    this.backTo = close; setBack(close);
   }
   /** The rival has walked out in the middle of the fight: a little scene before the result. */
   private escape(his: string, name: string, lost: boolean, done: () => void) {

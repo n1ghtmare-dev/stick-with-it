@@ -1,37 +1,94 @@
 import { randomInt } from 'node:crypto';
 import { Brain } from '../src/game/brain.ts';
 import { DuelSim } from '../src/game/duel.ts';
-import type { DuelPacket, Player, Style } from '../src/net/protocol.ts';
+import type { DuelPacket, Player, Profile, Style } from '../src/net/protocol.ts';
 
-// Skin doubles as the permanent key of the character in a player's match history.
-export const roster: [string, string, string, string, string, Style][] = [
-  ['Шустрик', 'Dash', 'lime', 'cap', 'leaf', 'swift'],
-  ['Пломбир', 'Sundae', 'milk', 'chef', '', 'precise'],
-  ['Пиксель', 'Pixel', 'neon', 'phones', 'bolt', 'ink'],
-  ['Искра', 'Spark', 'lava', 'horns', 'fire', 'bold'],
-  ['Моти', 'Mochi', 'bubble', 'cat', 'heart', 'swift'],
-  ['Север', 'North', 'frost', 'viking', 'snow', 'precise'],
-  ['Клякса', 'Inky', 'ink', 'top', 'bubble', 'ink'],
-  ['Манго', 'Mango', 'honey', 'cowboy', '', 'bold'],
-  ['Сквозняк', 'Breeze', 'ghost', 'prop', 'snow', 'swift'],
-  ['Луна', 'Luna', 'galaxy', 'wizard', 'star', 'precise'],
-  ['Мята', 'Mint', 'mint', 'sprout', 'leaf', 'ink'],
-  ['Бум', 'Boom', 'cherry', 'cone', 'fire', 'bold'],
-  ['Вольт', 'Volt', 'storm', 'pirate', 'bolt', 'swift'],
-  ['Финик', 'Fig', 'grape', 'shroom', '', 'precise'],
-  ['Риф', 'Reef', 'tide', 'coral', 'bubble', 'ink'],
-  ['Киви', 'Kiwi', 'melon', 'duck', 'rainbow', 'bold'],
-  ['Лучик', 'Ray', 'aurora', 'halo', 'star', 'swift'],
-  ['Персик', 'Peach', 'peach', 'hearts', 'heart', 'precise'],
-  ['Неон', 'Glow', 'toxic', 'party', 'bolt', 'ink'],
-  ['Комета', 'Comet', 'void', 'unicorn', 'rainbow', 'bold'],
+export type RosterEntry = [
+  ru: string, en: string, skin: string, hat: string, trail: string, style: Style,
+  cups: number, peak: number, climb: number, lv: number, stars: number, wins: number,
 ];
 
-export function opponent(ru: boolean, cups: number, previous?: string, history?: Record<string, [number, number]>): Player {
+// Skin doubles as the permanent key of the character in a player's match history.
+export const roster: RosterEntry[] = [
+  ['Артём', 'Alex', 'lime', 'cap', 'leaf', 'swift', 145, 210, 184, 18, 46, 27],
+  ['Даня', 'Dan', 'milk', 'chef', '', 'precise', 230, 310, 265, 22, 58, 42],
+  ['Кирилл', 'Kyle', 'neon', 'phones', 'bolt', 'ink', 390, 460, 342, 26, 71, 68],
+  ['Макс', 'Max', 'lava', 'horns', 'fire', 'bold', 520, 610, 418, 28, 77, 94],
+  ['Алиса', 'Alice', 'bubble', 'cat', 'heart', 'swift', 180, 240, 215, 20, 54, 31],
+  ['Егор', 'Ethan', 'frost', 'viking', 'snow', 'precise', 440, 510, 386, 27, 74, 81],
+  ['Никита', 'Nick', 'ink', 'top', 'bubble', 'ink', 295, 360, 290, 24, 63, 53],
+  ['Дима', 'Jake', 'honey', 'cowboy', '', 'bold', 120, 175, 148, 14, 35, 19],
+  ['Влад', 'Vlad', 'ghost', 'prop', 'snow', 'swift', 350, 420, 312, 25, 67, 61],
+  ['Соня', 'Sofia', 'galaxy', 'wizard', 'star', 'precise', 610, 720, 485, 30, 86, 118],
+  ['Лиза', 'Liza', 'mint', 'sprout', 'leaf', 'ink', 95, 140, 126, 12, 31, 14],
+  ['Рома', 'Ryan', 'cherry', 'cone', 'fire', 'bold', 260, 330, 244, 21, 55, 45],
+  ['Илья', 'Liam', 'storm', 'pirate', 'bolt', 'swift', 485, 560, 405, 29, 80, 88],
+  ['Тёма', 'Tim', 'grape', 'shroom', '', 'precise', 165, 220, 172, 16, 41, 24],
+  ['Саша', 'Sasha', 'tide', 'coral', 'bubble', 'ink', 320, 390, 298, 23, 62, 57],
+  ['Полина', 'Chloe', 'melon', 'duck', 'rainbow', 'bold', 210, 285, 230, 19, 50, 36],
+  ['Маша', 'Maya', 'aurora', 'halo', 'star', 'swift', 575, 660, 452, 30, 83, 107],
+  ['Ксюша', 'Kate', 'peach', 'hearts', 'heart', 'precise', 135, 190, 160, 15, 39, 22],
+  ['Ваня', 'Evan', 'toxic', 'party', 'bolt', 'ink', 415, 495, 364, 27, 72, 74],
+  ['Настя', 'Zoe', 'void', 'unicorn', 'rainbow', 'bold', 690, 780, 536, 30, 88, 142],
+];
+
+const bySkin = new Map(roster.map((entry) => [entry[2], entry]));
+
+export function botEntry(skin: string): RosterEntry | undefined {
+  return bySkin.get(skin);
+}
+
+export function opponent(
+  ru: boolean,
+  cups: number,
+  previous?: string,
+  history?: Record<string, [number, number]>,
+  keyOf?: (id: string) => string,
+): Player {
   const pool = roster.filter(q => 'bot-' + q[2] !== previous);
   const [name, en, skin, hat, trail, style] = pool[randomInt(pool.length)];
-  return { id: 'bot-' + skin, name: ru ? name : en, skin, hat, trail, cups: Math.max(0, cups + randomInt(-40, 41)),
-    bot: { style, vs: [...(history?.[skin] ?? [0, 0])] } };
+  const id = 'bot-' + skin;
+  return {
+    id,
+    ...(keyOf ? { k: keyOf(id) } : {}),
+    name: ru ? name : en,
+    skin, hat, trail,
+    cups: Math.max(0, cups + randomInt(-40, 41)),
+    tg: true,
+    bot: { style, vs: [...(history?.[skin] ?? [0, 0])] },
+  };
+}
+
+export function botProfile(
+  skin: string,
+  k: string,
+  ru: boolean,
+  matchedCups: number | undefined,
+  placeOf: (cups: number) => number,
+  vs?: [number, number],
+  sent?: boolean,
+): Profile | null {
+  const e = bySkin.get(skin);
+  if (!e) return null;
+  const [name, en, s, hat, trail, , baseCups, basePeak, climb, lv, stars, wins] = e;
+  const cups = matchedCups ?? baseCups;
+  const peak = Math.max(basePeak, cups);
+  return {
+    k,
+    name: ru ? name : en,
+    look: [s, hat, trail],
+    me: false,
+    fr: false,
+    ...(vs && vs[0] + vs[1] ? { vs } : {}),
+    ...(sent ? { sent: true } : {}),
+    cups,
+    peak,
+    place: placeOf(cups),
+    climb,
+    lv,
+    stars,
+    wins: wins + (vs?.[1] ?? 0),
+  };
 }
 
 /** Seat 1 runs on the server. Only a player's inputs can affect the outcome. */

@@ -13,7 +13,7 @@ async function call<T>(path: string, body?: object): Promise<T | null> {
 
 export const loadBoard = (kind: BoardKind, day: number, friends: boolean) => call<BoardView>(`/board?b=${kind}&day=${day}${friends ? '&f=1' : ''}`);
 
-export const loadProfile = (k: string) => call<Profile>(`/profile?k=${k}`);
+export const loadProfile = (k: string, lang?: 'ru' | 'en') => call<Profile>(`/profile?k=${k}${lang ? `&lang=${lang}` : ''}`);
 
 /** Opened when the climb starts, so the server knows how long it took. A climb that goes on brings its tape: the server counts the height it has reached before. */
 export const openRun = (day: number, tape = ''): Promise<string> => (initData() ? call<{ id: string }>('/run', { day, t: tape || undefined }).then((r) => r?.id ?? '') : Promise.resolve(''));

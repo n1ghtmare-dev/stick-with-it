@@ -154,7 +154,10 @@ async function handle(q: IncomingMessage, r: ServerResponse) {
   if (path === '/profile' && !post) {
     const viewer = String(player(q)?.id ?? ''), key = u.searchParams.get('k') ?? '';
     const id = key === 'me' ? viewer : store.byKey(key);
-    return id && store.data.users[id] ? json(r, 200, { ...store.profile(id, viewer, rooms.isOnline(id)), ...(tapes.has(store.keyOf(id), 'c') ? { tp: true } : {}) }) : json(r, 404);
+    if (id && store.data.users[id]) return json(r, 200, { ...store.profile(id, viewer, rooms.isOnline(id)), ...(tapes.has(store.keyOf(id), 'c') ? { tp: true } : {}) });
+    const ru = viewer ? store.data.users[viewer]?.lang === 'ru' : u.searchParams.get('lang') !== 'en';
+    const bp = key && key !== 'me' ? rooms.botProfile(key, viewer, ru) : null;
+    return bp ? json(r, 200, bp) : json(r, 404);
   }
   if (path === '/tape' && !post) {
     const k = u.searchParams.get('k') ?? '', slot = u.searchParams.get('s') ?? '', t = store.byKey(k) && isSlot(slot) ? await tapes.read(k, slot) : null;

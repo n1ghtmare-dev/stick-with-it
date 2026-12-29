@@ -608,14 +608,12 @@ h3.row small { color: var(--dim); font-size: 14px; }
 .search { width: 100%; max-width: 370px; display: grid; justify-items: stretch; text-align: center; gap: 15px; }
 .search h2 { font-size: 28px; margin-top: 10px; } .clock { font-size: 21px; color: var(--gold); font-variant-numeric: tabular-nums; }
 .search [hidden] { display: none; }
-.screen.center:has(> .search, > .dossier, > .over .scout) { justify-content: safe center; overflow-y: auto; touch-action: pan-y; }
+.screen.center:has(> .search, > .over .scout) { justify-content: safe center; overflow-y: auto; touch-action: pan-y; }
 .sonar { position: relative; display: grid; place-items: center; height: clamp(110px, 100vh - 530px, 230px); }
 .search .item small { white-space: normal; }
-.scout { grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; gap: 8px; background: #0c273196; border-radius: 16px; padding: 12px; color: #b7f5ff; }
-.scout svg { width: 22px; height: 22px; }
-.dossier .actor, .dossier .chip { justify-self: center; }
-.dossier .pair > div { background: #0c273196; border-radius: 16px; padding: 12px 4px; color: var(--dim); font-size: 14px; }
-.dossier .pair b { display: block; color: var(--gold); font-size: 24px; }
+.scout { grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; gap: 8px; background: #0c273196; border-radius: 16px; padding: 10px 12px; color: #b7f5ff; }
+.scout .mini { zoom: .56; }
+.who[data-a] { cursor: pointer; }
 .sonar .actor { width: 118px; height: 128px; position: relative; }
 .sonar i { position: absolute; left: 50%; top: 50%; width: 110px; height: 110px; margin: -55px; border-radius: 50%; border: 5px solid var(--blue); animation: sonar 2.4s ease-out infinite; }
 .sonar i:nth-child(2) { animation-delay: .8s; } .sonar i:nth-child(3) { animation-delay: 1.6s; }

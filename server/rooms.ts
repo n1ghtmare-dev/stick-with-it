@@ -1,11 +1,12 @@
 /** Duel rooms. Clients simulate themselves; the server pairs them, relays and keeps the score. */
 import { randomBytes, randomInt } from 'node:crypto';
 import { COUNTDOWN, MEETING, PROTOCOL, WINS, drowned } from '../src/net/protocol.ts';
-import type { ClientMsg, Friend, PackedInput, Player, ServerMsg } from '../src/net/protocol.ts';
+import type { ClientMsg, Friend, PackedInput, Player, Profile, ServerMsg } from '../src/net/protocol.ts';
+import { setOf } from '../src/ui/emotes.ts';
 import { cleanName, sourceOf, verifyInit } from './auth.ts';
 import { newCode } from './store.ts';
 import type { Store } from './store.ts';
-import { BotRound, opponent } from './rivals.ts';
+import { BotRound, botEntry, botProfile, opponent, roster } from './rivals.ts';
 
 export interface Conn { send(m: ServerMsg): void; close(): void }
 interface Client { conn: Conn; id: string; name: string; tg: boolean; skin: string; hat: string; trail: string; room: Room | null; /** Last rival, may be offered friendship. */ last?: string; /** The app is minimised: time does not count. */ away?: boolean; /** Offers of friendship made in this visit. */ offers?: number; ru: boolean }
@@ -37,18 +38,34 @@ export class Rooms {
   /** Players looking for a random rival, longest wait first. */
   private queue: { c: Client; at: number; rung?: boolean; fallback?: number }[] = [];
   private simulations = new Map<Room, BotRound>();
+  /** Opaque profile key → bot skin for profile lookups and friend offers. */
+  private botKeys = new Map<string, string>();
+  /** Remembered matched cups per viewer/bot so a rival's profile matches the duel. */
+  private botCups = new Map<string, number>();
+  /** Friend offers sent to bots in this server run. */
+  private botAsked = new Set<string>();
   /** Rated matches of the same two people within a day: friends should not pump cups. */
   private pairs = new Map<string, { n: number; at: number }>();
   private told = 0;
 
   constructor(d: Deps) {
     this.d = d;
+    for (const entry of roster) this.botKeys.set(d.store.keyOf('bot-' + entry[2]), entry[2]);
     d.store.onRef = (host, id) => {
       const on = this.online.get(host);
       if (on) for (const c of on) this.me(c); else d.note?.('ref', host, d.store.data.users[id]?.name ?? '');
     };
-    setInterval(() => this.match(), 1000).unref();
+    setInterval(() => this.match(), 500).unref();
     setInterval(() => this.sweep(), 60000).unref();
+  }
+  /** Builds a full player-like profile for a bot key, or null when the key is not a bot. */
+  botProfile(key: string, viewer: string, ru: boolean): Profile | null {
+    const skin = this.botKeys.get(key);
+    if (!skin) return null;
+    const cups = (viewer ? this.botCups.get(`${viewer}:${skin}`) : undefined) ?? this.botCups.get(`:${skin}`);
+    const vs = viewer ? this.d.store.data.users[viewer]?.rivals?.[skin] : undefined;
+    const sent = !!viewer && this.botAsked.has(`${viewer}:${skin}`);
+    return botProfile(skin, key, ru, cups, (c) => this.d.store.placeOf(c), vs, sent);
   }
   /** Moves the seconds since the last call into the player's total. */
   private clock(id: string) {
@@ -132,7 +149,7 @@ export class Rooms {
       case 'create': this.unseek(c); this.create(c); return;
       case 'join': this.unseek(c); this.join(c, String(m.code)); return;
       case 'leave': this.unseek(c); this.leave(c); return;
-      case 'seek': if (m.on) this.seek(c, m.bots === true); else this.unseek(c); return;
+      case 'seek': if (m.on) this.seek(c, m.bots !== false); else this.unseek(c); return;
       case 'pal': this.pal(c, typeof m.k === 'string' ? m.k : ''); return;
       case 'answer': {
         const f = this.d.store.answer(c.id, String(m.k), !!m.yes);
@@ -177,7 +194,18 @@ export class Rooms {
         if (bot) bot.receive(packet); else peer?.send(packet);
         break;
       }
-      case 'emo': peer?.send({ t: 'emo', e: Math.floor(Math.abs(num(m.e, 63))) }); break;
+      case 'emo': {
+        const e = Math.floor(Math.abs(num(m.e, 63)));
+        if (peer) peer.send({ t: 'emo', e });
+        else if (r.seats[1 - i]?.p.bot && Math.random() < 0.55) {
+          setTimeout(() => {
+            if (c.room !== r || r.live) return;
+            const set = setOf(Date.now());
+            c.conn.send({ t: 'emo', e: set[randomInt(set.length)] });
+          }, randomInt(700, 1500)).unref();
+        }
+        break;
+      }
     }
   }
 
@@ -194,7 +222,7 @@ export class Rooms {
     this.sit(c, r);
     return r;
   }
-  private player(c: Client): Player { return { id: c.id, name: c.name, skin: c.skin, hat: c.hat, trail: c.trail, cups: this.d.store.data.users[c.id]?.cups ?? 0, tg: c.tg }; }
+  private player(c: Client): Player { return { id: c.id, ...(c.tg ? { k: this.d.store.keyOf(c.id) } : {}), name: c.name, skin: c.skin, hat: c.hat, trail: c.trail, cups: this.d.store.data.users[c.id]?.cups ?? 0, tg: c.tg }; }
   private sit(c: Client, r: Room) {
     r.seats.push({ p: this.player(c), c, again: false, dead: 0, m: 0, heard: 0 });
     c.room = r; r.at = Date.now();
@@ -203,7 +231,14 @@ export class Rooms {
   private announce(r: Room) {
     r.seats.forEach((s, i) => {
       const o = r.seats[1 - i]?.p, fr = !!o && !!this.d.store.data.users[s.p.id]?.friends[o.id];
-      s.c?.conn.send({ t: 'room', code: r.code, you: i, players: r.seats.map((q, k) => (r.rnd && k !== i ? { ...q.p, id: '' } : q.p)), ...(r.rnd ? { rnd: true } : {}), ...(fr ? { fr } : {}) });
+      s.c?.conn.send({
+        t: 'room', code: r.code, you: i,
+        players: r.seats.map((q, k) => {
+          const { bot: _, ...pub } = q.p;
+          return r.rnd && k !== i ? { ...pub, id: '' } : pub;
+        }),
+        ...(r.rnd ? { rnd: true } : {}), ...(fr ? { fr } : {}),
+      });
     });
   }
 
@@ -292,11 +327,11 @@ export class Rooms {
     if (c.room?.rnd && !c.room.over) return;
     const current = this.queue.find(q => q.c === c);
     if (current) {
-      current.fallback = bots ? current.fallback ?? Date.now() + randomInt(4000, 6001) : undefined;
+      current.fallback = bots ? current.fallback ?? Date.now() + randomInt(2000, 3501) : undefined;
       return;
     }
     this.leave(c);
-    this.queue.push({ c, at: Date.now(), fallback: bots ? Date.now() + randomInt(4000, 6001) : undefined });
+    this.queue.push({ c, at: Date.now(), fallback: bots ? Date.now() + randomInt(2000, 3501) : undefined });
     this.match();
     this.spread();
   }
@@ -343,7 +378,9 @@ export class Rooms {
       const r = this.open(), p = this.player(c);
       r.rnd = true;
       c.room = r;
-      const bot = opponent(c.ru, cups(c), c.last, this.d.store.data.users[c.id]?.rivals);
+      const bot = opponent(c.ru, cups(c), c.last, this.d.store.data.users[c.id]?.rivals, (id) => this.d.store.keyOf(id));
+      this.botCups.set(`${c.id}:${bot.skin}`, bot.cups ?? 0);
+      this.botCups.set(`:${bot.skin}`, bot.cups ?? 0);
       r.seats = [{ p, c, again: false, dead: 0, m: 0, heard: 0 },
         { p: bot, c: null, again: false, dead: 0, m: 0, heard: 0 }];
       this.announce(r);
@@ -379,7 +416,16 @@ export class Rooms {
 
   /** To the last rival, or to anyone by the key from the profile. */
   private pal(c: Client, key: string) {
-    const { store } = this.d, to = key ? store.byKey(key) : c.last ?? '', users = store.data.users;
+    const { store } = this.d, botSkin = key ? this.botKeys.get(key) : (c.last?.startsWith('bot-') ? c.last.slice(4) : undefined);
+    if (botSkin) {
+      if (!c.tg) return;
+      const entry = botEntry(botSkin);
+      if (!entry) return;
+      this.botAsked.add(`${c.id}:${botSkin}`);
+      c.conn.send({ t: 'pal', s: 'sent', name: c.ru ? entry[0] : entry[1], rival: c.last === 'bot-' + botSkin });
+      return;
+    }
+    const to = key ? store.byKey(key) : c.last ?? '', users = store.data.users;
     if (!c.tg || !to || to === c.id || isGuest(to) || !users[to] || users[c.id]?.friends[to]) return;
     // Both want it: no questions left.
     if (users[c.id]?.asks?.[to]) { store.answer(c.id, store.keyOf(to), true); this.united(c.id, to); return; }

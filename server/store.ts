@@ -89,13 +89,16 @@ export class Store {
   byKey(k: string): string { const id = this.owners.get(k) ?? ''; return this.data.users[id] ? id : ''; }
   lookOf(id: string): Look { return this.data.users[id]?.look ?? ['drop', '', '']; }
   setLook(id: string, look: Look) { const u = this.data.users[id]; if (u && String(u.look) !== String(look)) { u.look = look; this.dirty = true; } }
+  placeOf(cups: number): number {
+    return cups ? 1 + Object.values(this.data.users).filter((q) => (q.cups ?? 0) > cups).length : 0;
+  }
   profile(id: string, viewer: string, online: boolean): Profile {
     const { users } = this.data, u = users[id], cups = u.cups ?? 0, vs = users[viewer]?.friends[id];
     let lv = 0;
     for (let b = u.pr?.lv ?? 0; b; b &= b - 1) lv++;
     return {
       k: this.keyOf(id), name: u.name, look: this.lookOf(id), me: id === viewer, fr: !!vs, ...(vs ? { on: online, vs, id } : {}), ...(u.asks?.[viewer] ? { sent: true } : {}),
-      cups, peak: Math.max(u.peak ?? 0, cups), place: cups ? 1 + Object.values(users).filter((q) => (q.cups ?? 0) > cups).length : 0,
+      cups, peak: Math.max(u.peak ?? 0, cups), place: this.placeOf(cups),
       climb: u.best?.[0] ?? 0, lv, stars: u.pr?.stars ?? 0, wins: u.wins ?? 0,
     };
   }

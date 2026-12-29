@@ -1,6 +1,6 @@
 /** Messages shared by the game client and the duel server. */
 export type Style = 'swift' | 'precise' | 'ink' | 'bold';
-export interface Player { /** Empty for a random rival: Telegram ids are shown to friends only. */ id: string; name: string; skin: string; hat: string; trail?: string; cups?: number; /** Signed in with Telegram, so may become a friend. */ tg?: boolean;
+export interface Player { /** Empty for a random rival: Telegram ids are shown to friends only. */ id: string; /** Opaque profile key for viewing the rival's profile. */ k?: string; name: string; skin: string; hat: string; trail?: string; cups?: number; /** Signed in with Telegram, so may become a friend. */ tg?: boolean;
   bot?: { style: Style; vs: [number, number] };
 }
 export const BOT_WIN = 12, BOT_LOSS = 4;

@@ -38,18 +38,18 @@ async function lose(loser: ReturnType<ReturnType<typeof setup>['client']>) {
   for (const round of [1, 2]) { loser.say({ t: 'dead', m: 5, round, k: 100 }); await wait(420); if (round === 1) await wait(20); }
 }
 
-test('fallback respects cancellation, app visibility, players-only and human priority', t => {
+test('fallback respects cancellation, app visibility, bots-off and human priority', t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: Date.now() });
   const { client, rooms } = setup(), a = client(1, 'A'), b = client(2, 'B');
   const seek = { t: 'seek', on: true, bots: true } as const;
   a.say(seek); a.say({ t: 'seek', on: false });
-  t.mock.timers.tick(8000);
+  t.mock.timers.tick(5000);
   assert.equal(rooms.size.seek, 0);
   a.say(seek); a.say({ ...seek, bots: false });
-  t.mock.timers.tick(8000);
+  t.mock.timers.tick(5000);
   assert.equal(a.last('room'), undefined);
   a.say(seek); a.say({ t: 'away', on: true });
-  t.mock.timers.tick(8000);
+  t.mock.timers.tick(5000);
   assert.equal(a.last('room'), undefined);
   b.say(seek); a.say({ t: 'away', on: false });
   assert.equal(a.last('room')!.players[1].name, 'B');
@@ -57,27 +57,33 @@ test('fallback respects cancellation, app visibility, players-only and human pri
   assert.equal(rooms.size.seek, 0);
 });
 
-test('automatic duel is server-run, grants no synthetic friends, and cleans up on disconnect', t => {
+test('automatic duel matches in a couple of seconds, exposes a full user-like profile, and cleans up on disconnect', t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: Date.now() });
   const { client, rooms, store } = setup(), a = client(1, 'A');
   store.data.users['1'].cups = 7;
-  a.say({ t: 'seek', on: true, bots: true });
-  t.mock.timers.tick(3999);
+  a.say({ t: 'seek', on: true });
+  t.mock.timers.tick(1999);
   assert.equal(a.last('room'), undefined);
-  t.mock.timers.tick(3001);
+  t.mock.timers.tick(2001);
   const p = a.last('room')!.players[1];
-  assert.ok(p.bot && !p.id && !p.tg);
+  assert.ok(!p.bot && !p.id && p.tg && p.k && /^[a-f0-9]{16}$/.test(p.k));
   assert.deepEqual(rooms.size, { rooms: 1, online: 1, seek: 0 });
+  const prof = rooms.botProfile(p.k, '1', true)!;
+  assert.ok(prof);
+  assert.deepEqual([prof.k, prof.name, prof.cups, prof.look], [p.k, p.name, p.cups, [p.skin, p.hat, p.trail ?? '']]);
+  assert.ok(prof.peak >= prof.cups && prof.climb > 0 && prof.lv > 0 && prof.stars > 0 && prof.wins > 0);
   a.say({ t: 'dead', round: 1, k: 1, m: 99999 });
   a.say({ t: 'pal' });
   t.mock.timers.tick(500);
   assert.ok(a.last('n'));
   assert.equal(a.last('end'), undefined);
-  assert.equal(a.last('pal'), undefined);
+  assert.deepEqual(a.last('pal'), { t: 'pal', s: 'sent', name: p.name, rival: true });
+  assert.equal(rooms.botProfile(p.k, '1', true)!.sent, true);
   assert.deepEqual(Object.keys(store.data.users), ['1']);
   a.close(); t.mock.timers.tick(100);
   assert.equal(store.data.users['1'].cups, 3);
   assert.deepEqual(store.data.users['1'].rivals![p.skin], [0, 1]);
+  assert.deepEqual(rooms.botProfile(p.k, '1', true)!.vs, [0, 1]);
   assert.deepEqual(rooms.size, { rooms: 0, online: 0, seek: 0 });
 });
 
@@ -93,8 +99,9 @@ test('bot match records, cup floor, peak, idle wins and guest isolation', () => 
   assert.equal(u.peak, 12);
   assert.deepEqual(u.rivals!.lime, [2, 2]);
   assert.equal(new Set(roster.map(q => q[2])).size, roster.length);
-  for (const [, , skin, hat, trail] of roster) {
+  for (const [, , skin, hat, trail, , cups, peak, climb, lv, stars, wins] of roster) {
     assert.ok(SKINS.some(s => s.id === skin) && HATS.some(h => h.id === hat) && TRAILS.some(t => t.id === trail));
+    assert.ok(peak >= cups && climb > 0 && lv >= 1 && lv <= 30 && stars <= lv * 3 && wins > 0);
     assert.notEqual(opponent(true, 100, 'bot-' + skin).skin, skin);
   }
 });
