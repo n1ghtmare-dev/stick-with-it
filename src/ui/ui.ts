@@ -68,7 +68,6 @@ const I = {
   joy: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500"/><path d="M8 13.500c1 4 7 4 8 0zM8.500 9.500h.01M15.500 9.500h.01"/></svg>',
   box: '<svg viewBox="0 0 24 24"><path d="M4 11V9a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v2M4 11h16v8H4zM10 11h4v3.500h-4z"/></svg>',
   yes: '<svg viewBox="0 0 24 24"><path d="M5 12.500l4.500 4.500L19 7.500" stroke-width="3.600"/></svg>',
-  bot: '<svg viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 8V4.500M9.500 12.500v1.500M14.500 12.500v1.500M2.500 12v3.500M21.500 12v3.500"/></svg>',
   lock: '<svg viewBox="0 0 24 24"><rect x="5.500" y="11" width="13" height="8.500" rx="2"/><path d="M8.500 11V8a3.500 3.500 0 0 1 7 0v3"/></svg>',
 };
 const pic = (n: string) => `<img src="${art(n)}" alt="">`;
@@ -1123,9 +1122,9 @@ export class UI {
     this.link.send({ t: 'seek', on: true, bots: !this.peopleOnly });
     this.show(`<div class="search"><div class="sonar"><i></i><i></i><i></i>${this.portrait(save.skin, save.hat, 'happy')}</div>
       <h2>${this.t('Ищем соперника', 'Looking for a rival')}</h2><p class="clock">0:00</p>
-      <button class="item bell" data-a="people" role="switch" aria-checked="${this.peopleOnly}">${I.crew}<div>${this.t('Только игроки', 'Players only')}<small>${this.peopleOnly ? this.t('Ждём игрока без ограничения времени', 'Wait for a player as long as it takes') : this.t('Если за несколько секунд пары нет, сыграешь с ИИ', 'If nobody joins in a few seconds, you’ll face AI')}</small></div><span class="sw ${this.peopleOnly ? 'on' : ''}"></span></button>
-      <button class="btn" data-a="bot" id="bot" hidden>${I.bot}<span>${this.t('Разминка без кубков', 'Unranked warm-up')}<small>${this.t('тренировка с ИИ, поиск продолжится', 'play AI while the search continues')}</small></span></button>
-      ${this.me.tg ? `<button class="item bell" data-a="bell" role="switch" aria-checked="${this.me.bell}">${I.bell}<div>${this.t('Звать в бой', 'Call me to fight')}<small>${this.t('бот напишет, когда кто-то ищет соперника', 'the bot writes when somebody needs a rival')}</small></div><span class="sw ${this.me.bell ? 'on' : ''}"></span></button>` : ''}
+      <button class="item bell" data-a="people" role="switch" aria-checked="${this.peopleOnly}">${I.crew}<div>${this.t('Только игроки', 'Players only')}<small>${this.peopleOnly ? this.t('Ждём игрока без ограничения времени', 'Wait for a player as long as it takes') : this.t('Сейчас включён быстрый подбор', 'Quick matchmaking is on')}</small></div><span class="sw ${this.peopleOnly ? 'on' : ''}"></span></button>
+      <button class="btn" data-a="bot" id="bot" hidden>${I.play}<span>${this.t('Разминка без кубков', 'Unranked warm-up')}<small>${this.t('поиск продолжится', 'the search continues')}</small></span></button>
+      ${this.me.tg ? `<button class="item bell" data-a="bell" role="switch" aria-checked="${this.me.bell}">${I.bell}<div>${this.t('Звать в бой', 'Call me to fight')}<small>${this.t('Уведомлять в Telegram, когда кто-то ищет бой', 'Notify me on Telegram when someone is looking for a duel')}</small></div><span class="sw ${this.me.bell ? 'on' : ''}"></span></button>` : ''}
       <button class="btn teal" data-a="back">${this.t('Отмена', 'Cancel')}</button></div>`, 'solid center', {
       back, bot: () => this.sparring(),
       people: () => { this.peopleOnly = !this.peopleOnly; this.seek(); },
@@ -1420,7 +1419,7 @@ export class UI {
         ${m.cups ? this.meter(was, m.diff![u]) : ''}
         ${spar || (r.rnd && !m.cups) ? `<p class="note">${spar ? this.t('Тренировка, без кубков', 'Training, no cups') : this.t('Этот бой был без кубков', 'No cups for this one')}</p>` : ''}
         ${prize < full ? `<p class="note">${this.t('Копилка полна, идёт каждая пятая капля', 'The jar is full, every fifth drop counts')}</p>` : ''}
-        ${rival.bot ? `<button class="scout" data-a="scout">${I.bot}${this.t('Профиль соперника', 'Rival profile')} ›</button>` :
+        ${rival.bot ? `<button class="scout" data-a="scout">${I.swords}${this.t('Профиль соперника', 'Rival profile')} ›</button>` :
           `<div class="emotes">${set.map((i) => `<button data-a="e${i}" aria-label="${this.t(EMOS[i].ru, EMOS[i].en)}">${EMOS[i].e}</button>`).join('')}</div><p class="fresh">${this.t('новые через', 'new ones in')} ${hours(setLeft(Date.now()), this.lang === 'ru')}</p>`}
         ${this.room ? `<button class="btn blue big rematch" data-a="again"><span>${I.again}<em>${this.t('Реванш', 'Rematch')}</em></span></button>` : ''}
         ${maybe ? `<button class="btn pink" data-a="pal" id="pal"></button>` : win && !spar ? this.storyButton() : ''}
@@ -1452,7 +1451,7 @@ export class UI {
     }[p.bot.style];
     dlg.className = 'screen shade center dlg';
     dlg.innerHTML = `<div class="panel dossier">${this.portrait(p.skin, p.hat, 'happy')}<h2>${esc(p.name)}</h2>
-      <span class="chip">${this.t('Соперник с ИИ', 'AI opponent')} · ${rankName(cups, this.lang === 'ru')}</span>
+      <span class="chip">${rankName(cups, this.lang === 'ru')}</span>
       <div class="pair"><div>${this.t('Ваш счёт', 'Head-to-head')}<b>${p.bot.vs.join(' : ')}</b></div><div>${this.t('Последний раунд', 'Last round')}<b>${metres} ${this.t('м', 'm')}</b></div></div>
       <p>${tip}</p><button class="btn teal" data-a="dismiss">${this.t('К результатам', 'Back to results')}</button></div>`;
     const close = () => { dlg.remove(); this.backTo = back; setBack(back); };
