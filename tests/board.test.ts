@@ -16,6 +16,17 @@ function setup() {
   return { store, b, play };
 }
 
+test('a 10 m run preserves both 10,000 m records and their original timestamps', () => {
+  const { b, play, store } = setup();
+  assert.ok(play(1, 10_000, 1100));
+  assert.ok(play(1, 10, 10, DAY, T + 1200_000));
+  for (const kind of ['day', 'climb'] as const) {
+    assert.equal(b.view(kind, DAY, '1', false).me?.v, 10_000);
+  }
+  assert.deepEqual(store.data.users['1'].best, [10_000, T + 1100_000]);
+  assert.deepEqual(store.data.days[DAY]['1'], [10_000, T + 1100_000]);
+});
+
 test('best results are ranked, ties go to the first', () => {
   const { b, play } = setup();
   assert.ok(play(1, 100)); assert.ok(play(2, 150, 60, DAY, T + 1e6)); assert.ok(play(3, 150, 60, DAY, T + 2e6)); assert.ok(play(1, 80));

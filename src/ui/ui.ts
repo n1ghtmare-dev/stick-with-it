@@ -1612,12 +1612,10 @@ export class UI {
     this.g.paused = true; this.hold();
     const m = this.g.mode;
     this.show(`<div class="panel"><h2>${this.t('Пауза', 'Paused')}</h2>${this.holds ? `<p>${this.t(`${this.g.height} м. Можно выйти и продолжить потом с этого места.`, `${this.g.height} m. You can leave and go on from here later.`)}</p>` : ''}<button class="btn blue" data-a="go">${I.play}${this.t('Дальше', 'Resume')}</button>
-      ${this.holds ? `<button class="btn" data-a="finish">${I.top}${this.t('Засчитать забег', 'Finish run')}</button>` : ''}
       ${m === 'level' ? `<button class="btn" data-a="again">${I.again}${this.t('Заново', 'Restart')}</button><div class="pair"><button class="btn teal" data-a="passes">${I.play}${this.t('Повторы', 'Replays')}</button><button class="btn teal" data-a="levels">${this.t('Уровни', 'Levels')}</button></div>` : ''}
       ${m === 'free' ? `<button class="btn" data-a="origin">${I.home}${this.t('На стартовый остров', 'Back to the first island')}</button>` : ''}
       <button class="btn teal" data-a="set">${I.gear}${this.t('Настройки', 'Settings')}</button><button class="btn teal" data-a="home">${I.home}${this.t('В меню', 'Main menu')}</button></div>`, 'shade center', {
       passes: () => { const i = this.g.level; this.passes(i, this.toLevel(i)); },
-      finish: () => this.climbEnd(this.g.height, this.g.sim.gems),
       go: () => this.resume(), again: () => { this.resume(); this.g.restart(); }, levels: () => { this.leave(); this.levels(); },
       origin: () => { save.free.x = save.free.y = 0; persist(); this.free(); }, set: () => this.settings(() => this.pause()), home: () => { this.leave(); this.menu(); },
     }, () => this.resume());
